@@ -114,7 +114,7 @@ def main(argv=None):
     key, secret = os.environ.get("MERITZ_APP_KEY", ""), os.environ.get("MERITZ_APP_SECRET", "")
     if not key or not secret:
         raise SystemExit("MERITZ_APP_KEY / MERITZ_APP_SECRET 가 없습니다")
-    mac = (os.environ.get("MERITZ_MAC") or "02A1B2C3D4E5").replace(":", "").replace("-", "").upper()
+    mac = (os.environ.get("MERITZ_MAC") or "D6501F6181DD").replace(":", "").replace("-", "").upper()
     client = Meritz(key, secret, mac, min_interval=0.12)
     items = targets(a.market)
     if a.limit:
