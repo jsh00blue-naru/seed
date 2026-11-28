@@ -1,0 +1,67 @@
+name: snapshot
+# 그날의 상태 기록기. 개인 PC가 꺼져 있어도 GitHub이 매일 받아 snapshots 브랜치에 쌓는다.
+# 국내: 밤 9시(KST) = 12:00 UTC 월~금 / 미국: 아침 6시 20분(KST) = 21:20 UTC 월~금(미국 월~금 장 마감 직후)
+on:
+  schedule:
+    - cron: "0 12 * * 1-5"
+    - cron: "20 21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "KR 또는 US"
+        required: true
+        default: KR
+      limit:
+        description: "시험용 종목 수 (0 = 전부)"
+        required: false
+        default: "20"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: snapshot-push
+  cancel-in-progress: false
+
+jobs:
+  snapshot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 시장·파일 이름 정하기
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            M="${{ inputs.market }}"; L="${{ inputs.limit }}"
+          elif [ "${{ github.event.schedule }}" = "0 12 * * 1-5" ]; then
+            M=KR; L=0
+          else
+            M=US; L=0
+          fi
+          if [ "$M" = "KR" ]; then D=$(TZ=Asia/Seoul date +%F); else D=$(TZ=America/New_York date +%F); fi
+          SUFFIX=""; [ "$L" != "0" ] && SUFFIX="-test$L"
+          echo "market=$M" >> "$GITHUB_OUTPUT"
+          echo "limit=$L" >> "$GITHUB_OUTPUT"
+          echo "path=snapshots/$M/${D:0:4}/$D$SUFFIX.csv.gz" >> "$GITHUB_OUTPUT"
+      - name: 받기
+        env:
+          MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
+          MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
+          MERITZ_MAC: ${{ secrets.MERITZ_MAC }}
+        run: python3 -m seed.snapshot "${{ steps.pick.outputs.market }}" "/tmp/out.csv.gz" --limit "${{ steps.pick.outputs.limit }}"
+      - name: snapshots 브랜치에 저장
+        run: |
+          P="${{ steps.pick.outputs.path }}"
+          git config user.name "seed-bot"; git config user.email "seed-bot@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin snapshots >/dev/null; then
+            git fetch --depth 1 origin snapshots && git checkout -B snapshots FETCH_HEAD
+          else
+            git checkout --orphan snapshots && git rm -rfq . && echo "# seed 그날의 상태 기록" > README.md && git add README.md
+          fi
+          mkdir -p "$(dirname "$P")" && cp /tmp/out.csv.gz "$P"
+          git add "$P" && git commit -qm "snapshot $P" && git push -q origin snapshots
+          echo "저장: $P"
