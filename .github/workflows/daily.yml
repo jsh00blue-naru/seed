@@ -84,9 +84,10 @@ jobs:
           M="${{ steps.pick.outputs.market }}"; D=$(cat TRADE_DATE); P="snapshots/$M/${D:0:4}/$D.tar.gz"
           tar -czf /tmp/day.tar.gz -C out .
           git config user.name "seed-bot"; git config user.email "seed-bot@users.noreply.github.com"
-          git fetch --depth 1 origin snapshots && git checkout -B snapshots FETCH_HEAD
-          mkdir -p "$(dirname "$P")" && cp /tmp/day.tar.gz "$P"
-          git add "$P" && git commit -qm "daily $P" && git push -q origin snapshots
+          # 작업 폴더(main)는 그대로 두고 별도 폴더에서 snapshots 브랜치 작업 — 다음 단계(수집일지)가 tools/ 를 써야 함
+          git fetch --depth 1 origin snapshots && git worktree add -f /tmp/snap FETCH_HEAD
+          cd /tmp/snap && mkdir -p "$(dirname "$P")" && cp /tmp/day.tar.gz "$P"
+          git add "$P" && git commit -qm "daily $P" && git push -q origin HEAD:snapshots
           echo "사본: $P"
       - name: 수집일지 쓰기·점검 (경고·실패면 이 단계가 실패 → 메일)
         if: always()
