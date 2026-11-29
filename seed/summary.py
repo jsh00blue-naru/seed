@@ -1,0 +1,155 @@
+"""09_요약 — 그날 받은 한글 CSV(out/)로 사람과 나루·가람이 바로 읽는 요약(마크다운)을 만든다.
+
+국내: 지수 · 등락률 상위/하위 · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 외국인/기관 순매수 · 주요 공시
+미국: 지수 · 등락률 상위/하위(시총 10억달러↑) · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 시총 상위 · 큰 회사 주요 공시
+실행: python3 -m seed.summary KR|US 날짜(YYYY-MM-DD) [--out out]
+"""
+import argparse
+import csv
+import os
+import sys
+
+KEY_DISC = ("영업(잠정)실적", "실적", "유상증자", "무상증자", "자기주식", "자사주", "최대주주", "합병", "분할", "단일판매",
+            "공급계약", "감자", "전환사채", "신주인수권", "교환사채", "영업정지", "상장폐지", "관리종목", "소송", "타법인주식")
+US_FORMS = ("8-K", "10-K", "10-Q", "S-1", "SC 13D", "SC 13G", "DEF 14A", "6-K", "20-F")
+
+
+def read(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def num(x):
+    try:
+        return float(str(x).replace(",", "").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
+def fmt(v, nd=0):
+    if isinstance(v, str):
+        return v
+    return f"{v:,.{nd}f}"
+
+
+def table(title, head, rows, note=""):
+    out = [f"## {title}", ""]
+    if note:
+        out += [note, ""]
+    if not rows:
+        return out + ["(없음)", ""]
+    out.append("| " + " | ".join(head) + " |")
+    out.append("|" + "---|" * len(head))
+    for r in rows:
+        out.append("| " + " | ".join(str(x).replace("|", "/") for x in r) + " |")
+    return out + [""]
+
+
+def kr(out, day):
+    y = day[:4]
+    st = [r for r in read(f"{out}/01_그날상태/KR/{y}/{day}_국내_상태.csv")]
+    if not st:
+        return None
+    stocks = [r for r in st if r.get("종류") == "ST"]
+    L = [f"# {day} 국내 시장 요약", "", f"전 종목 {len(st):,}개(주식 {len(stocks):,}) · 자료: seed자료/01_그날상태, 05_시장, 07_공시 · 거래대금 단위 억원", ""]
+
+    idx = read(f"{out}/05_시장/지수/{y}/{day}_국내지수.csv")
+    main = [r for r in idx if r.get("지수코드") in ("KGG01P", "QGG01P", "K2G01P", "XGG01P")]
+    L += table("지수", ["지수", "종가", "등락률%", "상승", "하락"],
+               [[r.get("한글종목명"), r.get("현재지수"), r.get("전일대비율"), r.get("상승종목수"), r.get("하락종목수")] for r in main])
+
+    def row(r):
+        return [r.get("종목명"), r.get("종목코드"), r.get("주식현재가"), r.get("전일대비율"),
+                fmt(num(r.get("누적거래대금")) / 1e8), fmt(num(r.get("시가총액")))]
+    head = ["종목", "코드", "종가", "등락률%", "거래대금(억)", "시총(억)"]
+    liquid = [r for r in stocks if num(r.get("누적거래대금")) >= 10e8]  # 거래대금 10억 이상
+    L += table("오른 종목 상위 15 (거래대금 10억↑)", head, [row(r) for r in sorted(liquid, key=lambda r: -num(r.get("전일대비율")))[:15]])
+    L += table("내린 종목 상위 15 (거래대금 10억↑)", head, [row(r) for r in sorted(liquid, key=lambda r: num(r.get("전일대비율")))[:15]])
+    L += table("거래대금 상위 15", head, [row(r) for r in sorted(stocks, key=lambda r: -num(r.get("누적거래대금")))[:15]])
+    surge = [r for r in liquid if num(r.get("전일거래량")) > 0]
+    surge.sort(key=lambda r: -num(r.get("누적거래량")) / num(r.get("전일거래량")))
+    L += table("거래량 급증 15 (전일 대비 배수, 거래대금 10억↑)", head + ["배수"],
+               [row(r) + [fmt(num(r.get("누적거래량")) / num(r.get("전일거래량")), 1)] for r in surge[:15]])
+    hi = [r for r in stocks if num(r.get("52주최고가")) and num(r.get("주식현재가")) >= num(r.get("52주최고가"))]
+    lo = [r for r in stocks if num(r.get("52주최저가")) and 0 < num(r.get("주식현재가")) <= num(r.get("52주최저가"))]
+    L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -num(r.get("시가총액")))[:20]])
+    L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -num(r.get("시가총액")))[:20]])
+
+    fr = [r for r in read(f"{out}/05_시장/순위/{y}/{day}_외국인.csv") if r.get("구분") == "순매수·금액"]
+    L += table("외국인 순매수 상위 15 (금액)", ["종목", "코드", "등락률%", "순매수대금(메리츠 단위)"],
+               [[r.get("한글종목명"), r.get("단축종목코드"), r.get("전일대비율"), r.get("외국인순매수거래대금")] for r in fr[:15]])
+    og = [r for r in read(f"{out}/05_시장/순위/{y}/{day}_기관.csv") if r.get("구분") == "기관합계·순매수·금액"]
+    L += table("기관 순매수 상위 15 (금액)", ["종목", "코드", "등락률%", "순매수대금(메리츠 단위)"],
+               [[r.get("한글종목명"), r.get("단축종목코드"), r.get("전일대비율"), r.get("기관순매수거래대금")] for r in og[:15]])
+
+    disc = read(f"{out}/07_공시/KR/{y}/{day}_공시.csv")
+    listed = [r for r in disc if r.get("종목코드")]
+    key = [r for r in listed if any(k in r.get("보고서명", "") for k in KEY_DISC)]
+    L += table(f"주요 공시 (상장사 {len(listed):,}건 중 {len(key):,}건, 최대 40)", ["회사", "코드", "보고서", "링크"],
+               [[r.get("회사명"), r.get("종목코드"), r.get("보고서명"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
+               "보고서명에 실적·증자·자사주·최대주주·합병·분할·공급계약·전환사채 등이 들어간 공시")
+    return L
+
+
+def us(out, day):
+    y = day[:4]
+    st = read(f"{out}/01_그날상태/US/{y}/{day}_미국_상태.csv")
+    if not st:
+        return None
+    for r in st:
+        r["_val"] = num(r.get("현재가")) * num(r.get("누적거래량")) / 1e6  # 거래대금(백만달러)
+        r["_cap"] = num(r.get("시가총액"))
+    L = [f"# {day} 미국 시장 요약 (뉴욕 날짜)", "", f"전 종목 {len(st):,}개 · 거래대금 = 종가×거래량(백만달러) · 시가총액은 메리츠 값 그대로", ""]
+    idx = read(f"{out}/05_시장/지수/{y}/{day}_미국지수.csv")
+    L += table("지수", ["지수", "코드", "종가", "등락률%"],
+               [[r.get("한글종목명"), r.get("지수코드"), r.get("현재지수"), r.get("전일대비율")] for r in idx])
+
+    def row(r):
+        return [r.get("종목명")[:30], r.get("종목코드"), r.get("현재가"), r.get("전일대비율"), fmt(r["_val"], 1), r.get("업종대분류명", "")]
+    head = ["종목", "티커", "종가", "등락률%", "거래대금(백만$)", "업종"]
+    liquid = [r for r in st if r["_val"] >= 20]  # 2천만 달러 이상
+    L += table("오른 종목 상위 15 (거래대금 2천만$↑)", head, [row(r) for r in sorted(liquid, key=lambda r: -num(r.get("전일대비율")))[:15]])
+    L += table("내린 종목 상위 15 (거래대금 2천만$↑)", head, [row(r) for r in sorted(liquid, key=lambda r: num(r.get("전일대비율")))[:15]])
+    L += table("거래대금 상위 15", head, [row(r) for r in sorted(st, key=lambda r: -r["_val"])[:15]])
+    surge = [r for r in liquid if num(r.get("전일거래량")) > 0]
+    surge.sort(key=lambda r: -num(r.get("누적거래량")) / num(r.get("전일거래량")))
+    L += table("거래량 급증 15 (전일 대비 배수, 거래대금 2천만$↑)", head + ["배수"],
+               [row(r) + [fmt(num(r.get("누적거래량")) / num(r.get("전일거래량")), 1)] for r in surge[:15]])
+    hi = [r for r in st if num(r.get("52주최고가")) and num(r.get("현재가")) >= num(r.get("52주최고가"))]
+    lo = [r for r in st if num(r.get("52주최저가")) and 0 < num(r.get("현재가")) <= num(r.get("52주최저가"))]
+    L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -r["_cap"])[:20]])
+    L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -r["_cap"])[:20]])
+    L += table("시가총액 상위 20", head, [row(r) for r in sorted(st, key=lambda r: -r["_cap"])[:20]])
+
+    big = {r.get("종목코드") for r in sorted(st, key=lambda r: -r["_cap"])[:500]}
+    disc = read(f"{out}/07_공시/US/{y}/{day}_공시.csv")
+    key = [r for r in disc if r.get("서식") in US_FORMS and any(t in big for t in r.get("티커", "").split("/"))]
+    L += table(f"큰 회사(시총 상위 500) 주요 공시 {len(key)}건 (최대 40)", ["회사", "티커", "서식", "링크"],
+               [[r.get("회사명"), r.get("티커"), r.get("서식"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
+               "8-K 수시·10-K 연간·10-Q 분기·S-1 상장·13D/13G 대량보유·DEF 14A 주총 등")
+    return L
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("market", choices=["KR", "US"])
+    ap.add_argument("day")
+    ap.add_argument("--out", default="out")
+    a = ap.parse_args(argv)
+    lines = kr(a.out, a.day) if a.market == "KR" else us(a.out, a.day)
+    if not lines:
+        print("요약: 상태 파일 없음 — 건너뜀")
+        return 0
+    kn = "국내" if a.market == "KR" else "미국"
+    p = f"{a.out}/09_요약/{a.market}/{a.day[:4]}/{a.day}_{kn}_요약.md"
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+    print(f"요약: {p}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

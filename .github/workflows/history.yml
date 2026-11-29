@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
     inputs:
       streams:
-        description: "kr_bars,us_bars,kr_flow,kr_fin,dart,sec 중 쉼표로"
-        default: "kr_bars,us_bars,kr_flow,kr_fin,dart,sec"
+        description: "kr_bars,us_bars,kr_flow,kr_fin,idx,dart,sec 중 쉼표로"
+        default: "kr_bars,us_bars,kr_flow,kr_fin,idx,dart,sec"
       budget:
         description: "시간 예산(분)"
         default: "300"
@@ -61,7 +61,7 @@ jobs:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: |
-          python3 -m seed.history --streams "$(echo "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin' }}" | sed 's/,*dart//; s/,*sec//; s/^,//')" \
+          python3 -m seed.history --streams "$(echo "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin,idx' }}" | sed 's/,*dart//; s/,*sec//; s/^,//')" \
             --budget-min "${{ inputs.budget || '240' }}" --limit "${{ inputs.limit || '0' }}"
       - name: 다 받았으면 예약 끄기
         if: github.event_name == 'schedule'

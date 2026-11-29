@@ -19,9 +19,18 @@ def fields():
     return _FIELDS
 
 
+def _fmap(api):
+    """API 경로 하나 또는 여러 개의 필드 표를 합친다(앞의 것 우선)."""
+    apis = [api] if isinstance(api, str) else list(api or [])
+    m = {}
+    for a in reversed(apis):
+        m.update(fields().get(a, {}).get("fields", {}))
+    return m
+
+
 def titles(api_path, keys):
     """응답 키 목록 → 한글 열 이름 목록. 이름이 겹치면 뒤에 (원래키)를 붙인다."""
-    f = fields().get(api_path, {}).get("fields", {})
+    f = _fmap(api_path)
     names = [(f.get(k) or {}).get("t") or k for k in keys]
     seen = {}
     for n in names:
@@ -30,7 +39,7 @@ def titles(api_path, keys):
 
 
 def is_date_key(api_path, key):
-    t = ((fields().get(api_path, {}).get("fields", {}).get(key) or {}).get("t")) or ""
+    t = ((_fmap(api_path).get(key) or {}).get("t")) or ""
     return key.endswith("date") or key in ("bsdy", "date") or t.endswith("일자") or t.endswith("일")
 
 
@@ -63,7 +72,7 @@ class Table:
 
     def keys(self):
         ks, seen = [], set()
-        order = list(fields().get(self.api, {}).get("fields", {}))  # 설명서 순서 우선
+        order = list(_fmap(self.api))  # 설명서 순서 우선
         present = {k for _, d in self.rows for k in d}
         first_seen = []  # 설명서에 없는 표(종목정보 등)는 처음 나온 순서대로
         for _, d in self.rows:

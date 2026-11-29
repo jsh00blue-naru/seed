@@ -1,0 +1,55 @@
+name: us-extra
+# 미국 애프터장·주간거래 시세: 한국 시각 화~토 18:10 (09:10 UTC) — 전날 뉴욕 애프터장과 오늘 한국 낮 주간거래가 끝난 뒤.
+# 대상은 가장 최근 미국 '그날 상태' 파일의 거래대금 상위 1,000 종목. 최근 상태 파일이 하루 넘게 묵었으면(휴장) 건너뜀.
+on:
+  schedule:
+    - cron: "10 9 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      top:
+        description: "거래대금 상위 몇 종목"
+        default: "1000"
+
+concurrency:
+  group: meritz
+  cancel-in-progress: false
+
+jobs:
+  us-extra:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 최근 미국 상태 파일
+        id: st
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          Y=$(TZ=America/New_York date +%Y)
+          F=$( (rclone lsf "seed:seed자료/01_그날상태/US/$((Y-1))"; rclone lsf "seed:seed자료/01_그날상태/US/$Y") 2>/dev/null | grep '_미국_상태.csv$' | sort | tail -1)
+          D=${F:0:10}; Y2=${D:0:4}
+          AGE=$(( ( $(date -u +%s) - $(date -u -d "$D" +%s) ) / 86400 ))
+          echo "최근 파일 $F (${AGE}일 전)"
+          if [ -z "$F" ] || [ "$AGE" -gt 2 ]; then echo "skip=1" >> "$GITHUB_OUTPUT"; exit 0; fi
+          rclone copyto "seed:seed자료/01_그날상태/US/$Y2/$F" /tmp/us_state.csv
+          echo "skip=0" >> "$GITHUB_OUTPUT"
+      - name: 받기
+        if: steps.st.outputs.skip == '0'
+        env:
+          MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
+          MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
+        run: |
+          python3 -m seed.us_extra /tmp/us_state.csv --top "${{ inputs.top || '1000' }}" --out out
+          rclone copy out seed:seed자료 --transfers 4 --stats-one-line 2>&1 | tail -1
+      - name: 수집일지
+        if: always() && steps.st.outputs.skip == '0'
+        run: |
+          J="seed:seed자료/00_안내/수집일지.csv"
+          rclone copyto "$J" /tmp/old.csv 2>/dev/null || : > /tmp/old.csv
+          set +e; python3 tools/journal.py /tmp/old.csv /tmp/new.csv 애프터·주간 US; rc=$?; set -e
+          rclone copyto /tmp/new.csv "$J"
+          exit $rc

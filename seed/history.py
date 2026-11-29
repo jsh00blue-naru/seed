@@ -32,7 +32,8 @@ THIS_YEAR = datetime.now(KST).year
 FIN = ["summary", "growth", "profitability", "valuation", "balance-sheet", "income-statement", "cash-flow", "stability"]
 FIN_KO = {"summary": "요약", "growth": "성장성", "profitability": "수익성", "valuation": "가치", "balance-sheet": "재무상태표",
           "income-statement": "손익계산서", "cash-flow": "현금흐름", "stability": "안정성"}
-DIRS = {"kr_bars": "02_일봉/KR", "us_bars": "02_일봉/US", "kr_flow": "03_투자자·프로그램/KR", "kr_fin": "04_재무/KR"}
+DIRS = {"kr_bars": "02_일봉/KR", "us_bars": "02_일봉/US", "kr_flow": "03_투자자·프로그램/KR", "kr_fin": "04_재무/KR",
+        "idx": "02_일봉/지수"}
 
 
 def safe_name(s):
@@ -155,7 +156,34 @@ def kr_fin(x, it):
     return f"{code}_{safe_name(name)}.csv", tabs
 
 
-STREAMS = {"kr_bars": ("KR", kr_bars), "us_bars": ("US", us_bars), "kr_flow": ("KR", kr_flow), "kr_fin": ("KR", kr_fin)}
+def idx_bars(x, it):
+    """지수 일봉. 국내는 연속조회로 끝까지(코스피 1980~), 해외는 한 해씩(2005~)."""
+    code, kind = it[0], it[3]
+    if kind == "KR":
+        t = Table("/market/v1/index/candles/days")
+        rows = x.get("/market/v1/index/candles/days", {"iscd": code, "period_cls_code": "D"}, pages=400)
+        seen = set()
+        for r in rows:
+            d = str(r.get("date") or "").strip()
+            if d and d != "00000000" and d not in seen:
+                seen.add(d)
+                t.add([("지수코드", code)], r)
+    else:
+        t = Table("/market/v1/overseas/index/candles/days")
+        tmp = Table("/market/v1/overseas/index/candles/days")
+        x.years_back("/market/v1/overseas/index/candles/days", {"iscd": code, "period_cls_code": "D"}, 1990, code, tmp)
+        for base, r in tmp.rows:
+            t.add([("지수코드", code)], r)
+    return f"{safe_name(code.replace('@', '_'))}.csv", t
+
+
+def idx_targets():
+    from .daily import KR_INDEX, US_INDEX
+    return [(c, "", "", "KR") for c in KR_INDEX] + [(c, "", "", "US") for c in US_INDEX]
+
+
+STREAMS = {"kr_bars": ("KR", kr_bars), "us_bars": ("US", us_bars), "kr_flow": ("KR", kr_flow), "kr_fin": ("KR", kr_fin),
+           "idx": ("IDX", idx_bars)}
 
 
 class Multi:
@@ -267,7 +295,7 @@ def main(argv=None):
     for s in names:
         m = STREAMS[s][0]
         if m not in lists:
-            lists[m] = targets(m)
+            lists[m] = idx_targets() if m == "IDX" else targets(m)
     progs = {s: Progress(a.dest, a.out, s, log) for s in names}
     up = Uploader(a.out, a.dest, list(progs.values()), log)
     up.start()

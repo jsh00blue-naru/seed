@@ -135,7 +135,63 @@ def ranking_tables(client, date, collected_at, log):
         [(n, {"mrkt_cls_code": c}) for c, n in (("K", "코스피"), ("Q", "코스닥"))])
     run("VI발동", "/market/v1/vi-stocks",
         [("전체", {"input_date": date, "aply_cls_code": "0", "kind_code": "0", "exch_clcd": "AL"})])
+    run("체결강도", "/market/v1/rankings/trade-strength", [("통합", {"mrkt_div_code": "TJ"})])
+    run("신고가신저가", "/market/v1/rankings/new-high-low",
+        [(f"{hn}·{dn}·돌파유지", {"mrkt_div_code": "TJ", "blng_cls_code": h, "div_cls_code": "2", "cnt1": c})
+         for h, hn in (("1", "신고가"), ("2", "신저가")) for c, dn in (("20", "20일"), ("60", "60일"), ("250", "250일"), ("0", "연중"))])
+    run("상하한가이탈", "/market/v1/rankings/limit-breakaway",
+        [(n, {"rank_sort_cls_code": "1", "sctn_cls_code": c}) for c, n in (("0", "상한가후하락"), ("1", "하한가후상승"))])
+    run("호가잔량", "/market/v1/rankings/orderbook-volume",
+        [(n, {"rank_sort_cls_code": c}) for c, n in (("13", "순매수잔량"), ("14", "순매도잔량"), ("15", "매수잔량비율"), ("16", "매도잔량비율"))])
+    run("시총구성비", "/market/v1/rankings/market-cap-weight",
+        [(n, {"iscd": c, "rank_sort_cls_code": "0"}) for c, n in (("KGG01P", "코스피"), ("QGG01P", "코스닥"), ("K2G01P", "코스피200"))])
+    run("신고가신저가근접", "/market/v1/rankings/near-high-low",
+        [(f"{n}·250일·5%", {"cnt1": "250", "blng_cls_code": c, "nmix_prc1": "5"}) for c, n in (("0", "신고가근접"), ("1", "신저가근접"))])
+    run("예상체결등락", "/market/v1/rankings/expected-price-change",
+        [(f"장마감·{n}", {"rank_sort_cls_code": c, "blng_cls_code": "0", "mkop_cls_code": "1"}) for c, n in (("1", "상승률"), ("4", "하락률"), ("6", "체결량"))])
+    run("등락률", "/market/v1/rankings/price-change",
+        [(n, {"mrkt_div_code": "TJ", "div_cls_code": d, "rank_sort_cls_code": r}) for d, r, n in (
+            ("7", "0", "상승률"), ("8", "0", "하락률"), ("0", "0", "상한가"), ("4", "0", "하한가"),
+            ("1", "1", "연속상승"), ("3", "1", "연속하락"))])
+    run("대량체결", "/market/v1/rankings/block-trade-count", [("전체", {})])
     return out
+
+
+def us_ranking_tables(client, collected_at, log):
+    out = {}
+    base = {"dely_rltm_cls_code": "0", "ntnl_code": "US"}
+
+    def run(name, api, params_list):
+        t = Table(api)
+        res = pmap(lambda lp: safe(client, api, dict(base, **lp[1]), log), params_list)
+        for (label, _), rows in zip(params_list, res):
+            for i, r in enumerate(rows, 1):
+                t.add([("수집시각", collected_at), ("구분", label), ("순위", i)], r)
+        out[name] = t
+
+    run("거래량급증", "/market/v1/overseas/rankings/volume-surge", [("5일대비", {"blng_cls_code": "1", "date1": "5"})])
+    run("신고가신저가근접", "/market/v1/overseas/rankings/near-high-low",
+        [(f"{n}·90일·1%", {"blng_cls_code": c, "date1": "90", "optn1": "1"}) for c, n in (("0", "신고가근접"), ("1", "신저가근접"))])
+    run("신고가신저가", "/market/v1/overseas/rankings/new-high-low",
+        [(f"{n}·60일·돌파유지", {"blng_cls_code": c, "date1": "60", "optn1": "1"}) for c, n in (("0", "신고가"), ("1", "신저가"))])
+    run("거래량", "/market/v1/overseas/rankings/volume", [("당일", {"date1": "0"})])
+    run("거래대금", "/market/v1/overseas/rankings/trade-value", [("당일", {"date1": "0"})])
+    run("기간등락률", "/market/v1/overseas/rankings/indicators",
+        [(f"{d}일·{n}", {"date1": d, "rank_sort_cls_code": "0", "rank_sort_cls_code4": c})
+         for d in ("5", "20") for c, n in (("0", "상위"), ("1", "하위"))])
+    return out
+
+
+def after_table(client, items, collected_at, log):
+    """국내 시간외 단일가(16~18시) — 전 종목."""
+    api = "/market/v1/prices/after"
+    t = Table(api)
+    res = pmap(lambda it: safe(client, api, {"mrkt_div_code": "J", "iscd": it[0]}, log), items, n=8)
+    for it, rows in zip(items, res):
+        for r in rows:
+            if str(r.get("shrn_iscd") or "").strip():
+                t.add([("수집시각", collected_at), ("종목코드", it[0]), ("종목명", it[1])], r)
+    return t
 
 
 def master_table(market, collected_at):
@@ -166,8 +222,10 @@ def check(m, n_items, counts, test=False):
         w.append("지수 0")
     if not test and counts["종목목록"] < (2000 if m == "KR" else 8000):
         w.append(f"종목목록 {counts['종목목록']}")
-    if m == "KR" and counts.get("순위", 0) == 0:
+    if counts.get("순위", 1) == 0:
         w.append("순위 0")
+    if m == "KR" and counts.get("시간외", 0) < n_items * 0.8:
+        w.append(f"시간외 {counts.get('시간외', 0)}/{n_items}")
     if m == "US" and counts.get("환율", 0) < 10:
         w.append(f"환율 {counts.get('환율', 0)}")
     if m == "US" and counts.get("원자재", 0) < 25:
@@ -229,7 +287,15 @@ def main(argv=None):
             counts["순위"] += len(t)
             if len(t):
                 t.save(f"{o}/05_시장/순위/{yy}/{day}_{name}{tag}.csv")
+        af = after_table(c, items, at, log)
+        af.save(f"{o}/01_그날상태/KR/{yy}/{day}_국내_시간외{tag}.csv")
+        counts["시간외"] = len(af)
     else:
+        counts["순위"] = 0
+        for name, t in us_ranking_tables(c, at, log).items():
+            counts["순위"] += len(t)
+            if len(t):
+                t.save(f"{o}/05_시장/순위/{yy}/{day}_미국_{name}{tag}.csv")
         fx, cm = fx_tables(c, at, log)
         fx.save(f"{o}/05_시장/환율/{yy}/{day}_환율{tag}.csv")
         cm.save(f"{o}/05_시장/원자재/{yy}/{day}_원자재{tag}.csv")
