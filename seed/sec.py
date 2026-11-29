@@ -28,7 +28,7 @@ _last = [0.0]
 UA = [""]
 
 
-def fetch(url, tries=4):
+def fetch(url, tries=4, missing=(404,)):
     for i in range(tries):
         wait = _last[0] + 0.15 - time.time()
         if wait > 0:
@@ -42,7 +42,7 @@ def fetch(url, tries=4):
                     raw = gzip.decompress(raw)
                 return raw
         except urllib.error.HTTPError as e:
-            if e.code == 404:
+            if e.code in missing:
                 return None
             if i == tries - 1:
                 raise
@@ -128,12 +128,15 @@ def main(argv=None):
         for i in range(7):
             d = today - timedelta(days=i)
             q = (d.month - 1) // 3 + 1
-            raw = fetch(f"{BASE}edgar/daily-index/{d.year}/QTR{q}/master.{d:%Y%m%d}.idx")
+            # SEC 보관소는 없는 파일(주말·휴일)에 403 을 준다 → 없는 것으로 친다
+            raw = fetch(f"{BASE}edgar/daily-index/{d.year}/QTR{q}/master.{d:%Y%m%d}.idx", missing=(403, 404))
             if raw:
                 rows += parse_master(raw.decode("latin-1"), tk)
                 days.add(f"{d:%Y%m%d}")
         n = save_days(rows, a.out, only=days)
         log(f"SEC: 최근 7일 {len(rows)}건, {n}개 날짜 파일")
+        if not days:
+            raise SystemExit("SEC: 7일 모두 색인을 못 받음(접속 차단 의심)")
         with open("SEC_COUNT", "w") as f:
             f.write(str(len(rows)))
         return 0
@@ -155,10 +158,10 @@ def main(argv=None):
             log("  시간 예산에 닿아 멈춤 — 다음 실행에서 이어감")
             break
         yy, qq = yq.split("Q")
-        raw = fetch(f"{BASE}edgar/full-index/{yy}/QTR{qq}/master.gz")
+        raw = fetch(f"{BASE}edgar/full-index/{yy}/QTR{qq}/master.gz", missing=(403, 404))
         text = gzip.decompress(raw).decode("latin-1") if raw else None
         if text is None:
-            raw = fetch(f"{BASE}edgar/full-index/{yy}/QTR{qq}/master.idx")
+            raw = fetch(f"{BASE}edgar/full-index/{yy}/QTR{qq}/master.idx", missing=(403, 404))
             text = raw.decode("latin-1") if raw else ""
         rows = parse_master(text, tk)
         save_days(rows, a.out)
