@@ -1,0 +1,73 @@
+name: daily
+# 매일 수집. 개인 PC가 꺼져 있어도 GitHub 이 받아 구글 드라이브 seed자료/ 에 올리고, snapshots 브랜치에 사본(tar.gz)을 남긴다.
+# 국내: 밤 9시(KST) = 12:00 UTC 월~금 / 미국: 아침 6시 20분(KST) = 21:20 UTC 월~금(뉴욕 월~금 장 마감 뒤)
+# 휴장일은 seed.daily 가 알아서 건너뛴다.
+on:
+  schedule:
+    - cron: "0 12 * * 1-5"
+    - cron: "20 21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "KR 또는 US"
+        required: true
+        default: KR
+      limit:
+        description: "시험용 종목 수 (0 = 전부). 시험분은 드라이브 99_시험 폴더로"
+        required: false
+        default: "20"
+      force:
+        description: "휴장일이어도 받기 (시험용)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: meritz
+  cancel-in-progress: false
+
+jobs:
+  daily:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 시장 정하기
+        id: pick
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            M="${{ inputs.market }}"; L="${{ inputs.limit }}"; F="${{ inputs.force && '--force' || '' }}"
+          elif [ "${{ github.event.schedule }}" = "0 12 * * 1-5" ]; then
+            M=KR; L=0; F=""
+          else
+            M=US; L=0; F=""
+          fi
+          echo "market=$M" >> "$GITHUB_OUTPUT"; echo "limit=$L" >> "$GITHUB_OUTPUT"; echo "force=$F" >> "$GITHUB_OUTPUT"
+      - name: 받기
+        env:
+          MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
+          MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
+        run: python3 -m seed.daily "${{ steps.pick.outputs.market }}" --out out --limit "${{ steps.pick.outputs.limit }}" ${{ steps.pick.outputs.force }}
+      - name: 드라이브에 올리기
+        if: hashFiles('TRADE_DATE') != ''
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          DEST="seed:seed자료"; [ "${{ steps.pick.outputs.limit }}" != "0" ] && DEST="seed:seed자료/99_시험"
+          rclone copy out "$DEST" --transfers 4 --stats-one-line -v 2>&1 | grep -vE 'DEBUG' | tail -20
+      - name: snapshots 브랜치에 사본
+        if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.limit == '0'
+        run: |
+          M="${{ steps.pick.outputs.market }}"; D=$(cat TRADE_DATE); P="snapshots/$M/${D:0:4}/$D.tar.gz"
+          tar -czf /tmp/day.tar.gz -C out .
+          git config user.name "seed-bot"; git config user.email "seed-bot@users.noreply.github.com"
+          git fetch --depth 1 origin snapshots && git checkout -B snapshots FETCH_HEAD
+          mkdir -p "$(dirname "$P")" && cp /tmp/day.tar.gz "$P"
+          git add "$P" && git commit -qm "daily $P" && git push -q origin snapshots
+          echo "사본: $P"

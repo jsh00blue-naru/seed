@@ -1,0 +1,196 @@
+"""매일 수집 — 그날 안 받으면 다시 못 받는 자료를 사람이 읽는 한글 CSV 로 out/ 아래에 만든다.
+out/ 의 폴더 구조는 구글 드라이브 seed자료/ 와 같다(워크플로가 그대로 올린다).
+
+국내(밤 9시): 전 종목 상태 · 국내 지수 · 투자자/프로그램 순위 · VI 종목 · 종목 목록
+미국(아침 6시 20분): 전 종목 상태 · 해외 지수 · 환율 · 원자재 · 종목 목록
+
+휴장일: 대표 지수의 최종거래일이 오늘(국내는 한국 날짜, 미국은 뉴욕 날짜)이 아니면 받지 않는다.
+실행: python3 -m seed.daily KR|US [--out out] [--limit N] [--force]
+"""
+import argparse
+import os
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from . import master
+from .meritz import Meritz, MeritzError, TransportError
+from .snapshot import collect, download, targets
+from .table import Table
+
+KST = timezone(timedelta(hours=9))
+NY = ZoneInfo("America/New_York")
+
+KR_INDEX = ["KGG01P", "QGG01P", "K2G01P", "XGG01P"] + [f"KGS{i:02d}P" for i in range(1, 23)] + \
+           [f"QGS{i:02d}P" for i in range(1, 94)]
+US_INDEX = ["NAS@IXIC", "DJI@DJI", "SPI@SPX", "NAS@SOX", "NII@NI225", "HSI@HSI", "SHS@000001"]
+FX = ["USDKRWSMBS", "JPYKRWCOMP", "CNYKRWCOMP", "EURKRWCOMP", "EURUSDCOMP", "USDJPYCOMP", "EURJPYCOMP",
+      "GBPUSDCOMP", "USDCHFCOMP", "USDCADCOMP", "AUDUSDCOMP", "USDHKDCOMP", "USDSGDCOMP"]
+COMMODITY = [("FN", c) for c in (
+    "COM@GC COM@SI NYM@PL NYM@PA COM@HG LME@CDA LME@ADY LME@NAA LME@ZDY LME@ZDA LME@NDY LME@NDA LME@SDY "
+    "LME@SDA LME@PDY LME@PDA NYM@CL IPE@EB SPT@DU CBT$ZC CBT$ZW CBT$ZS CBT$ZM CBT$ZL CBT$ZO NYB@KC NYB@CC "
+    "NYB@SB NYB@CT CME@ES CME@NQ").split()] + [("N", "ETC@DXY00")]
+INVESTOR_KIND = {"0": "기관합계", "9": "증권", "3": "보험", "1": "투신", "4": "종금", "2": "은행",
+                 "5": "연기금", "10": "사모펀드", "11": "기타법인"}
+
+
+def _rows(d):
+    x = d.get("data")
+    if isinstance(x, dict):
+        return [x]
+    return x or []
+
+
+def safe(client, path, params, log):
+    try:
+        return _rows(client.request("GET", path, params))
+    except (MeritzError, TransportError) as e:
+        log(f"  건너뜀 {path} {params.get('iscd', '')}: {getattr(e, 'code', type(e).__name__)}")
+        return []
+
+
+def trade_date(client, market):
+    """대표 지수의 최종거래일 YYYYMMDD."""
+    if market == "KR":
+        r = _rows(client.request("GET", "/market/v1/index/prices", {"iscd": "KGG01P"}))
+    else:
+        r = _rows(client.request("GET", "/market/v1/overseas/index/prices", {"iscd": "NAS@IXIC"}))
+    return str((r[0] if r else {}).get("stck_last_tr_date") or "").strip()
+
+
+def ymd(s):
+    return f"{s[:4]}-{s[4:6]}-{s[6:]}"
+
+
+def state_table(client, market, items, collected_at, log):
+    api = "/market/v1/prices" if market == "KR" else "/market/v1/overseas/prices"
+    rows, _ = collect(client, market, items, threads=8, log=log)
+    t = Table(api)
+    for it, r in zip(items, rows):
+        if r:
+            t.add([("수집시각", collected_at), ("종목코드", it[0]), ("종목명", it[1]), ("종류", it[2]),
+                   ("시장", it[3])], r)
+    return t
+
+
+def index_table(client, market, collected_at, log):
+    api = "/market/v1/index/prices" if market == "KR" else "/market/v1/overseas/index/prices"
+    t = Table(api)
+    for code in (KR_INDEX if market == "KR" else US_INDEX):
+        for r in safe(client, api, {"iscd": code}, log):
+            if str(r.get("kor_isnm") or "").strip():  # 없는 코드는 빈 값으로 온다
+                t.add([("수집시각", collected_at), ("지수코드", code)], r)
+    return t
+
+
+def fx_tables(client, collected_at, log):
+    fx = Table("/market/v1/overseas/fx/prices")
+    for code in FX:
+        for r in safe(client, "/market/v1/overseas/fx/prices", {"iscd": code}, log):
+            fx.add([("수집시각", collected_at), ("코드", code)], r)
+    cm = Table("/market/v1/overseas/commodities/prices")
+    for div, code in COMMODITY:
+        for r in safe(client, "/market/v1/overseas/commodities/prices", {"mrkt_div_code": div, "iscd": code}, log):
+            cm.add([("수집시각", collected_at), ("코드", code)], r)
+    return fx, cm
+
+
+def ranking_tables(client, date, collected_at, log):
+    """국내 순위: API 마다 열이 달라 API 별로 표 하나씩."""
+    out = {}
+
+    def run(name, api, params_list):
+        t = Table(api)
+        for label, p in params_list:
+            for i, r in enumerate(safe(client, api, p, log), 1):
+                t.add([("수집시각", collected_at), ("구분", label), ("순위", i)], r)
+        out[name] = t
+
+    sides = [("0", "순매수"), ("1", "순매도")]
+    run("외국인", "/market/v1/investors/rankings/foreign",
+        [(f"{s}·{u}", {"mrkt_div_code": "TV", "div_cls_code": uc, "rank_sort_cls_code": sc})
+         for sc, s in sides for uc, u in (("0", "수량"), ("1", "금액"))])
+    run("기관", "/market/v1/investors/rankings/institutions",
+        [(f"{k}·{s}·금액", {"mrkt_div_code": "TV", "div_cls_code": "1", "rank_sort_cls_code": sc, "invr_cls_code": c})
+         for c, k in INVESTOR_KIND.items() for sc, s in sides])
+    run("외국계", "/market/v1/investors/rankings/foreign-firms",
+        [(f"{s}·금액", {"mrkt_div_code": "TJ", "rank_sort_cls_code": sc, "div_cls_code": "2"})
+         for sc, s in (("1", "순매수"), ("2", "순매도"))])
+    run("프로그램매수", "/market/v1/rankings/program-buy",
+        [(n, {"mrkt_cls_code": c}) for c, n in (("K", "코스피"), ("Q", "코스닥"))])
+    run("VI발동", "/market/v1/vi-stocks",
+        [("전체", {"input_date": date, "aply_cls_code": "0", "kind_code": "0", "exch_clcd": "AL"})])
+    return out
+
+
+def master_table(market, collected_at):
+    t = Table("")
+    if market == "KR":
+        for name, mk in (("kospi", "코스피"), ("kosdaq", "코스닥")):
+            for it in master.parse_kr(download(name), mk):
+                t.add([("수집시각", collected_at), ("시장", mk), ("종목코드", it.code), ("종목명", it.name),
+                       ("종류코드", it.kind)], {})
+    else:
+        for it in master.parse_overseas(download("exst")):
+            t.add([("수집시각", collected_at), ("거래소", it.exch), ("종목코드", it.symbol), ("종목명", it.name),
+                   ("ETF", "Y" if it.is_etf else "N"), ("레버리지", it.leverage)], {})
+    return t
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("market", choices=["KR", "US"])
+    ap.add_argument("--out", default="out")
+    ap.add_argument("--limit", type=int, default=0)
+    ap.add_argument("--force", action="store_true", help="휴장일이어도 받기(시험용)")
+    a = ap.parse_args(argv)
+    key, secret = os.environ.get("MERITZ_APP_KEY", ""), os.environ.get("MERITZ_APP_SECRET", "")
+    if not key or not secret:
+        raise SystemExit("MERITZ_APP_KEY / MERITZ_APP_SECRET 가 없습니다")
+    log = lambda s: print(s, flush=True)  # noqa: E731
+    c = Meritz(key, secret, os.environ.get("MERITZ_MAC") or "D6501F6181DD", min_interval=0.11)
+    c.token()
+    m = a.market
+    today = datetime.now(KST if m == "KR" else NY).strftime("%Y%m%d")
+    td = trade_date(c, m)
+    log(f"{m}: 오늘 {today}, 최종거래일 {td}")
+    if td != today and not a.force:
+        log(f"{m}: 휴장일이라 받지 않음")
+        open(os.path.join(os.getcwd(), "HOLIDAY"), "w").close()
+        return 0
+    d = td or today
+    day, yy = ymd(d), d[:4]
+    tag = "" if not a.limit else f"_시험{a.limit}"
+    kn = "국내" if m == "KR" else "미국"
+    at = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    o = a.out
+    t0 = time.time()
+
+    items = targets(m)
+    if a.limit:
+        items = items[: a.limit]
+    log(f"{m}: 대상 {len(items)}종목")
+    st = state_table(c, m, items, at, log)
+    st.save(f"{o}/01_그날상태/{m}/{yy}/{day}_{kn}_상태{tag}.csv")
+    if len(st) < len(items) * 0.5:
+        raise SystemExit(f"{m}: 절반도 못 받음({len(st)}/{len(items)})")
+
+    index_table(c, m, at, log).save(f"{o}/05_시장/지수/{yy}/{day}_{kn}지수{tag}.csv")
+    if m == "KR":
+        for name, t in ranking_tables(c, d, at, log).items():
+            if len(t):
+                t.save(f"{o}/05_시장/순위/{yy}/{day}_{name}{tag}.csv")
+    else:
+        fx, cm = fx_tables(c, at, log)
+        fx.save(f"{o}/05_시장/환율/{yy}/{day}_환율{tag}.csv")
+        cm.save(f"{o}/05_시장/원자재/{yy}/{day}_원자재{tag}.csv")
+    master_table(m, at).save(f"{o}/06_종목목록/{m}/{yy}/{day}_{kn}_종목목록{tag}.csv")
+    log(f"{m}: 끝 {time.time() - t0:.0f}초, 호출 {c.calls}, 한도걸림 {c.rate_limited}")
+    with open(os.path.join(os.getcwd(), "TRADE_DATE"), "w") as f:
+        f.write(day)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
