@@ -55,6 +55,16 @@ class Ctx:
         with self.lock:
             self.errors[code] = self.errors.get(code, 0) + 1
 
+    def note(self, where, e):
+        """오류 종류마다 처음 몇 번만 어디서 났는지 남긴다(값은 안 찍음)."""
+        k = (where.split()[0], getattr(e, "code", ""))
+        with self.lock:
+            self._notes = getattr(self, "_notes", {})
+            self._notes[k] = self._notes.get(k, 0) + 1
+            first = self._notes[k] <= 3
+        if first:
+            self.log(f"  참고: {where} → {getattr(e, 'code', '')} {getattr(e, 'msg', '')[:60]}")
+
     def get(self, path, params, pages=5):
         try:
             if pages > 1:
@@ -94,8 +104,13 @@ def kr_bars(x, it):
     p = "/market/v1/candles/days"
     x.years_back(p, {"mrkt_div_code": "J", "iscd": code, "mod_stpr_cls_code": "0"}, 1975, "KRX·수정", t)
     x.years_back(p, {"mrkt_div_code": "J", "iscd": code, "mod_stpr_cls_code": "1"}, 1975, "KRX·원주가", t)
-    x.years_back(p, {"mrkt_div_code": "TJ", "iscd": code, "exch_use_yn": "Y"}, 2025, "통합·정규장", t)
-    x.years_back(p, {"mrkt_div_code": "NJ", "iscd": code}, 2025, "NXT", t)
+    # 통합·NXT 는 NXT 에 없는 종목이면 오류가 날 수 있어 없는 것으로 친다
+    for base, label in (({"mrkt_div_code": "TJ", "iscd": code, "exch_use_yn": "Y"}, "통합·정규장"),
+                        ({"mrkt_div_code": "NJ", "iscd": code}, "NXT")):
+        try:
+            x.years_back(p, base, 2025, label, t)
+        except MeritzError as e:
+            x.note(f"kr_bars {label} {code}", e)
     return f"{code}_{safe_name(name)}.csv", t
 
 
@@ -259,7 +274,8 @@ def main(argv=None):
                 return
             try:
                 fname, t = fn(x, it)
-            except (MeritzError, TransportError):
+            except (MeritzError, TransportError) as e:
+                x.note(f"{s} {it[0]}", e)
                 return  # 다음 실행에서 다시
             tab = Multi(t) if isinstance(t, list) else t
             if len(tab):
