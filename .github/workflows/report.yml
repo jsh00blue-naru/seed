@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "prep / merge / send / sample(시험 메일)"
+        description: "prep / merge / send / sample(시험 메일) / undo(보내지 않은 날짜 폴더 지우기, 사용자 승인 때만)"
         required: true
         default: send
       date:
@@ -113,6 +113,13 @@ jobs:
           F=$(rclone lsf -R "seed:seed자료/09_요약/KR" 2>/dev/null | grep '_요약.md$' | sort | tail -1)
           S=""; [ -n "$F" ] && rclone copyto "seed:seed자료/09_요약/KR/$F" sum/kr.md && S=sum/kr.md
           python3 -m seed.report sample --dir work --date "${{ steps.pick.outputs.date }}" --summaries "$S"
+      - name: 되돌리기 — 보내지 않은 날짜 폴더만 지움(손으로, 사용자 승인 때만)
+        if: steps.pick.outputs.mode == 'undo' && github.event_name == 'workflow_dispatch'
+        run: |
+          DIR="${{ steps.pick.outputs.dir }}"
+          if rclone lsf "$DIR" | grep -q '^발송완료'; then echo "보낸 날짜라 안 지움"; exit 1; fi
+          rclone lsf "$DIR"
+          rclone purge "$DIR" -v
       - name: 수집일지
         if: always() && steps.pick.outputs.mode == 'send'
         run: |
