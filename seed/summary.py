@@ -1,7 +1,7 @@
 """09_요약 — 그날 받은 한글 CSV(out/)로 사람과 나루·가람이 바로 읽는 요약(마크다운)을 만든다.
 
-국내: 지수 · 등락률 상위/하위 · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 외국인/기관 순매수 · 주요 공시
-미국: 지수 · 매크로(환율·원자재) · 등락률 상위/하위(시총 10억달러↑) · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 시총 상위 · 큰 회사 주요 공시
+국내: 지수 · 등락률 상위/하위 · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 업종별 흐름 · 외국인/기관 순매수 · 주요 공시
+미국: 지수 · 매크로(환율·원자재) · 등락률 상위/하위(시총 10억달러↑) · 거래대금 상위 · 거래량 급증 · 52주 신고가/신저가 · 시총 상위 · 업종별 흐름 · 큰 회사 주요 공시
 실행: python3 -m seed.summary KR|US 날짜(YYYY-MM-DD) [--out out]
 """
 import argparse
@@ -85,12 +85,20 @@ def kr(out, day):
     L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -num(r.get("시가총액")))[:20]])
     L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -num(r.get("시가총액")))[:20]])
 
+    L += kr_sectors(out, day, stocks, idx)
+
+    # 순위 자료는 통합(KRX+NXT, mrkt_div_code TJ) 기준이라 종가·등락률이 KRX 종가(상태 파일, J)와 조금 다를 수 있음
+    # (예: 11-27 삼성전자 KRX 179,500 +4.79% / 통합 179,400 +4.73%) → 표의 등락률은 KRX 값으로 통일
+    krx = {r.get("종목코드"): r.get("전일대비율") for r in st}
+    note = "등락률은 KRX 종가 기준(위 표들과 같음). 순매수 순위 자체는 메리츠 통합(KRX+NXT) 순위"
     fr = [r for r in read(f"{out}/05_시장/순위/{y}/{day}_외국인.csv") if r.get("구분") == "순매수·금액"]
     L += table("외국인 순매수 상위 15 (금액)", ["종목", "코드", "등락률%", "순매수대금(메리츠 단위)"],
-               [[r.get("한글종목명"), r.get("단축종목코드"), r.get("전일대비율"), r.get("외국인순매수거래대금")] for r in fr[:15]])
+               [[r.get("한글종목명"), r.get("단축종목코드"), krx.get(r.get("단축종목코드"), r.get("전일대비율")),
+                 r.get("외국인순매수거래대금")] for r in fr[:15]], note)
     og = [r for r in read(f"{out}/05_시장/순위/{y}/{day}_기관.csv") if r.get("구분") == "기관합계·순매수·금액"]
     L += table("기관 순매수 상위 15 (금액)", ["종목", "코드", "등락률%", "순매수대금(메리츠 단위)"],
-               [[r.get("한글종목명"), r.get("단축종목코드"), r.get("전일대비율"), r.get("기관순매수거래대금")] for r in og[:15]])
+               [[r.get("한글종목명"), r.get("단축종목코드"), krx.get(r.get("단축종목코드"), r.get("전일대비율")),
+                 r.get("기관순매수거래대금")] for r in og[:15]], note)
 
     disc = read(f"{out}/07_공시/KR/{y}/{day}_공시.csv")
     listed = [r for r in disc if r.get("종목코드")]
@@ -98,6 +106,77 @@ def kr(out, day):
     L += table(f"주요 공시 (상장사 {len(listed):,}건 중 {len(key):,}건, 최대 40)", ["회사", "코드", "보고서", "링크"],
                [[r.get("회사명"), r.get("종목코드"), r.get("보고서명"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
                "보고서명에 실적·증자·자사주·최대주주·합병·분할·공급계약·전환사채 등이 들어간 공시")
+    return L
+
+
+def group_rows(groups, val, chg, cap, name):
+    """업종별 묶음 → [키, 종목수, 상승, 하락, 거래대금 합, 시총가중 등락률, 대표 종목(거래대금 1위)]"""
+    res = []
+    for g, rs in groups.items():
+        w = sum(cap(r) for r in rs)
+        wchg = sum(cap(r) * chg(r) for r in rs) / w if w else 0.0
+        top = max(rs, key=val)
+        res.append([g, len(rs), sum(chg(r) > 0 for r in rs), sum(chg(r) < 0 for r in rs),
+                    sum(val(r) for r in rs), wchg, f"{name(top)} {chg(top):+.2f}"])
+    return res
+
+
+def kr_sectors(out, day, stocks, idx):
+    """국내 업종별 흐름 — 거래소 종목 목록의 업종코드(세분 업종 우선)로 묶고, 같은 코드의 업종 지수 등락률을 붙인다."""
+    y = day[:4]
+    lst = read(f"{out}/06_종목목록/KR/{y}/{day}_국내_종목목록.csv")
+    if not lst:
+        return table("업종별 흐름", [], [], "(종목 목록 파일 없음)")
+    names = {r.get("지수코드"): r.get("한글종목명") for r in idx}
+    ichg = {r.get("지수코드"): r.get("전일대비율") for r in idx}
+    code_of = {}
+    for r in lst:
+        a, b = r.get("업종코드1") or "999999", r.get("업종코드2") or "999999"
+        code_of[r.get("종목코드")] = b if b != "999999" else a
+    groups = {}
+    for r in stocks:
+        c = code_of.get(r.get("종목코드"), "999999")
+        if c == "999999":
+            continue
+        groups.setdefault(c, []).append(r)
+    rows = group_rows(groups, lambda r: num(r.get("누적거래대금")) / 1e8, lambda r: num(r.get("전일대비율")),
+                      lambda r: num(r.get("시가총액")), lambda r: r.get("종목명"))
+    rows = [x for x in rows if x[1] >= 3]
+    rows.sort(key=lambda x: -x[5])
+
+    def label(c):
+        n = names.get(c) or f"기타({c})"
+        return n if n.startswith(("코스피", "코스닥")) else ("코스피 " if c.startswith("K") else "코스닥 ") + n
+    return table(f"업종별 흐름 {len(rows)}개 (시총가중 등락률 순, 3종목↑)",
+                 ["업종", "업종지수%", "시총가중%", "종목수", "상승", "하락", "거래대금(억)", "거래대금 1위"],
+                 [[label(x[0]), ichg.get(x[0], "-"), fmt(x[5], 2), x[1], x[2], x[3], fmt(x[4]), x[6]] for x in rows],
+                 "업종 = 거래소 종목 목록의 업종코드(세분 업종 우선). 업종지수% = 같은 코드 지수의 등락률, "
+                 "시총가중% = 묶인 주식들의 시총 가중 평균. 지수 이름을 못 찾은 코드는 기타(코드)")
+
+
+def us_sectors(st):
+    """미국 업종별 흐름 — 메리츠 업종 대분류 전체 + 중분류 강한·약한 10"""
+    val, chg, cap = (lambda r: r["_val"]), (lambda r: num(r.get("전일대비율"))), (lambda r: r["_cap"])
+    name = lambda r: r.get("종목코드")
+    head = ["업종", "시총가중%", "종목수", "상승", "하락", "거래대금(백만$)", "거래대금 1위"]
+    big, mid = {}, {}
+    for r in st:
+        b = r.get("업종대분류명") or "미분류"
+        big.setdefault(b, []).append(r)
+        m = r.get("업종중분류명")
+        if m and b != "미분류":
+            mid.setdefault(f"{b} > {m}", []).append(r)
+    fr = lambda x: [x[0], fmt(x[5], 2), x[1], x[2], x[3], fmt(x[4]), x[6]]
+    rb = sorted(group_rows(big, val, chg, cap, name), key=lambda x: -x[5])
+    L = table("업종별 흐름 — 대분류 (시총가중 등락률 순)", head, [fr(x) for x in rb],
+              "시총가중% = 업종 안 종목들의 시가총액 가중 평균 등락률(메리츠 시총 값). 미분류 = 메리츠가 업종을 안 준 종목(ETF 등)")
+    # 작은 묶음이 위아래를 채우지 않게: 3종목↑, 묶음 시총이 중분류 묶음 시총 중앙값 이상
+    mcap = {k: sum(cap(r) for r in v) for k, v in mid.items() if len(v) >= 3}
+    cut = sorted(mcap.values())[len(mcap) // 2] if mcap else 0
+    rm = sorted(group_rows({k: mid[k] for k, c in mcap.items() if c >= cut and c > 0}, val, chg, cap, name),
+                key=lambda x: -x[5])
+    L += table("업종별 흐름 — 중분류 강한 10", head, [fr(x) for x in rm[:10]], "중분류 중 3종목↑, 묶음 시총이 중앙값 이상인 것만")
+    L += table("업종별 흐름 — 중분류 약한 10", head, [fr(x) for x in rm[::-1][:10]])
     return L
 
 
@@ -144,6 +223,7 @@ def us(out, day):
     L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -r["_cap"])[:20]])
     L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -r["_cap"])[:20]])
     L += table("시가총액 상위 20", head, [row(r) for r in sorted(st, key=lambda r: -r["_cap"])[:20]])
+    L += us_sectors(st)
 
     big = {r.get("종목코드") for r in sorted(st, key=lambda r: -r["_cap"])[:500]}
     disc = read(f"{out}/07_공시/US/{y}/{day}_공시.csv")
