@@ -63,14 +63,14 @@ jobs:
             n=$(basename "$f" .txt)
             if echo "$HAVE" | grep -q "^$n"; then rm "$f"; echo "있음: $n"; fi
           done
-          rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
+          rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: 합본 — 이 시각 스냅샷(이미 있으면 그대로)
         if: steps.pick.outputs.mode == 'merge'
         run: |
           if rclone lsf "${{ steps.pick.outputs.dir }}" 2>/dev/null | grep -q '^합본'; then echo "합본 이미 있음"; exit 0; fi
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt
           python3 -m seed.report merge --dir work --date "${{ steps.pick.outputs.date }}"
-          rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
+          rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: 발송 — PDF 만들어 지메일로
         if: steps.pick.outputs.mode == 'send'
         env:
