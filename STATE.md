@@ -11,7 +11,8 @@
 | 매일 | `.github/workflows/daily.yml` → `seed/daily.py` | 국내 21:00, 미국 06:20 KST 평일 | 전 종목 상태, 지수, 순위(국내)·환율·원자재(미국), 종목 목록. 휴장일 자동 건너뜀. 드라이브 + snapshots 브랜치 사본(tar.gz) |
 | 과거분 | `history.yml` → `seed/history.py` | 07:10·13:00·00:30 KST, 최대 5시간 | 종목별 일봉·투자자·프로그램·재무. 이어받기(드라이브 `00_안내/진행/*_v2.txt`). 다 받으면 예약 스스로 끔 |
 | 공시 | `seed/dart.py` (daily.yml 국내 단계, history.yml 첫 단계) | 국내 매일 / 과거분 실행마다 6천 호출 | DART 공시 목록 → `07_공시/KR/연/날짜_공시.csv`. 키 DART_API_KEY. 과거분 진행 `00_안내/진행/dart_v1.txt` |
-| 점검 | `drive-check.yml`, `probe.yml`, `dart-check.yml` | 손으로 | 드라이브 연결 확인 / 자료별 기간 실측 |
+| 설명서 | `spec.yml` → `tools/spec_update.py` | 일요일 10:10 KST | 메리츠 openapi.json 바뀌면 `seed/data/fields.json`·`api_list.txt`·항목설명 자동 갱신, 수집일지에 '변경' 한 줄(메일 없음) |
+| 점검 | `drive-check.yml`, `probe.yml`, `disclosure-check.yml` | 손으로 | 드라이브 연결 확인 / 자료별 기간 실측 |
 
 - 자동 점검: daily·history 끝마다 드라이브 `00_안내/수집일지.csv` 에 한 줄(정상/경고/실패/휴장/진행중/완료). 경고·실패면 그 단계가 실패 → GitHub 가 사용자 메일로 알림. 기준은 `seed/daily.py` `check()`(상태 95% 미만, 지수 0, 순위 0, 환율 10 미만, 원자재 25 미만, 종목목록 부족). 기록 도구 `tools/journal.py`.
 

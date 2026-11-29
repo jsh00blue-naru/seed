@@ -139,16 +139,15 @@ def ranking_tables(client, date, collected_at, log):
 
 
 def master_table(market, collected_at):
+    """메리츠 종목정보 파일의 모든 칸(국내는 알려진 칸 + 원본 줄)."""
     t = Table("")
     if market == "KR":
         for name, mk in (("kospi", "코스피"), ("kosdaq", "코스닥")):
-            for it in master.parse_kr(download(name), mk):
-                t.add([("수집시각", collected_at), ("시장", mk), ("종목코드", it.code), ("종목명", it.name),
-                       ("종류코드", it.kind)], {})
+            for r in master.kr_rows(download(name)):
+                t.add([("수집시각", collected_at), ("시장", mk)], r)
     else:
-        for it in master.parse_overseas(download("exst")):
-            t.add([("수집시각", collected_at), ("거래소", it.exch), ("종목코드", it.symbol), ("종목명", it.name),
-                   ("ETF", "Y" if it.is_etf else "N"), ("레버리지", it.leverage)], {})
+        for r in master.us_rows(download("exst")):
+            t.add([("수집시각", collected_at)], r)
     return t
 
 

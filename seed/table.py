@@ -65,7 +65,12 @@ class Table:
         ks, seen = [], set()
         order = list(fields().get(self.api, {}).get("fields", {}))  # 설명서 순서 우선
         present = {k for _, d in self.rows for k in d}
-        for k in order + sorted(present):
+        first_seen = []  # 설명서에 없는 표(종목정보 등)는 처음 나온 순서대로
+        for _, d in self.rows:
+            for k in d:
+                if k not in first_seen:
+                    first_seen.append(k)
+        for k in order + first_seen:
             if k in present and k not in seen:
                 seen.add(k)
                 ks.append(k)

@@ -1,0 +1,41 @@
+name: spec
+# 매주 일요일 10:10 KST: 메리츠 공식 설명서(openapi.json)가 바뀌었는지 확인.
+# 바뀌면 한글 이름표·API 목록·항목설명을 새로 만들어 저장소와 드라이브에 반영하고, 수집일지에 한 줄 남긴다(메일 없음).
+on:
+  schedule:
+    - cron: "10 1 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  spec:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 설명서 받기·비교
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/meritz-securities/open-api/main/openapi.json -o /tmp/openapi.json
+          python3 tools/spec_update.py /tmp/openapi.json
+      - name: 바뀌었으면 저장소에 반영
+        if: hashFiles('CHANGED') != ''
+        run: |
+          git config user.name "seed-bot"; git config user.email "seed-bot@users.noreply.github.com"
+          git add seed/data drive/00_안내/항목설명.csv
+          git commit -qm "메리츠 설명서 갱신 반영(자동)" && git push -q origin HEAD:main
+      - name: 드라이브 안내·수집일지
+        if: always()
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          [ -f CHANGED ] && rclone copy drive seed:seed자료 --stats-one-line 2>&1 | tail -1
+          J="seed:seed자료/00_안내/수집일지.csv"
+          rclone copyto "$J" /tmp/old.csv 2>/dev/null || : > /tmp/old.csv
+          python3 tools/journal.py /tmp/old.csv /tmp/new.csv API설명서 "" || true
+          rclone copyto /tmp/new.csv "$J"
