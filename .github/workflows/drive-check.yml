@@ -1,0 +1,26 @@
+name: drive-check
+# 드라이브 연결 확인 + seed자료 폴더 만들기 (손으로 돌림)
+on: workflow_dispatch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: rclone 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+          rclone listremotes
+      - name: 폴더 만들고 확인
+        run: |
+          R="seed:seed자료"
+          for d in 00_안내 01_그날상태/KR 01_그날상태/US 02_일봉/KR 02_일봉/US "03_투자자·프로그램/KR" 04_재무/KR 05_시장 06_종목목록 09_요약; do
+            rclone mkdir "$R/$d"
+          done
+          rclone copyto drive/읽어주세요.txt "$R/00_안내/읽어주세요.txt"
+          rclone lsf -R --dirs-only "$R" | sort
+          rclone lsf "$R/00_안내"
