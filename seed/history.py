@@ -193,8 +193,8 @@ class Progress:
     """드라이브 00_안내/진행/{스트림}.txt — 끝낸 종목 코드 목록."""
 
     def __init__(self, dest, out, stream, log):
-        self.remote = f"{dest}/00_안내/진행/{stream}.txt"
-        self.local = os.path.join(out, "up", "00_안내", "진행", f"{stream}.txt")
+        self.remote = f"{dest}/00_안내/진행/{stream}_v2.txt"
+        self.local = os.path.join(out, "up", "00_안내", "진행", f"{stream}_v2.txt")
         self.done, self.lock = set(), threading.Lock()
         if dest:
             r = subprocess.run(["rclone", "cat", self.remote], capture_output=True, text=True)
