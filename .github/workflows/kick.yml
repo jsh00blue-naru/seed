@@ -1,0 +1,23 @@
+name: kick
+# 정해진 한국 시각까지 기다렸다가 report.yml 을 실행(예약이 안 돌 때 대신 쓰는 손 예약).
+on:
+  workflow_dispatch:
+    inputs:
+      mode: {description: "prep / merge / send", required: true}
+      date: {description: "보고서 날짜 YYYY-MM-DD", required: true}
+      at: {description: "실행할 한국 시각 HH:MM", required: true}
+permissions:
+  actions: write
+jobs:
+  kick:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: 기다렸다 실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          T=$(TZ=Asia/Seoul date -d "${{ inputs.date }} ${{ inputs.at }}" +%s); N=$(date +%s)
+          W=$((T-N)); echo "기다림 ${W}초"; [ $W -gt 0 ] && sleep $W
+          gh workflow run report.yml -R "$GITHUB_REPOSITORY" -f mode="${{ inputs.mode }}" -f date="${{ inputs.date }}"
+          echo "실행함: ${{ inputs.mode }} ${{ inputs.date }}"
