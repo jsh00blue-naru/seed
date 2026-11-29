@@ -17,6 +17,8 @@ else:
            "시장": market, "결과": "실패", "내용": "프로그램이 도중에 멈춤(GitHub 실행 기록 확인)"}
 if os.path.exists("DART_COUNT"):
     rec["내용"] = (rec.get("내용", "") + f" · 공시(최근7일) {open('DART_COUNT').read().strip()}").strip(" ·")
+if os.path.exists("SEC_COUNT"):
+    rec["내용"] = (rec.get("내용", "") + f" · 미국공시(최근7일) {open('SEC_COUNT').read().strip()}").strip(" ·")
 rows = []
 if os.path.exists(old) and os.path.getsize(old):
     rows = list(csv.reader(io.StringIO(open(old, encoding="utf-8-sig").read())))[1:]

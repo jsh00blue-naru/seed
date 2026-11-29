@@ -1,5 +1,5 @@
-name: dart-check
-# 공시(DART) 연결 확인: 최근 7일을 받아 드라이브에 올린다(손으로 돌림). 메리츠를 쓰지 않아 다른 작업과 겹쳐도 된다.
+name: disclosure-check
+# 공시(DART·SEC) 연결 확인: 최근 7일을 받아 드라이브에 올린다(손으로 돌림). 메리츠를 쓰지 않아 다른 작업과 겹쳐도 된다.
 on: workflow_dispatch
 jobs:
   dart:
@@ -13,6 +13,9 @@ jobs:
       - env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: python3 -m seed.dart daily --out out
+      - env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python3 -m seed.sec daily --out out
       - env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: |
