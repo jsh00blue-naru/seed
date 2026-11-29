@@ -53,7 +53,14 @@ def kr(out, day):
     if not st:
         return None
     stocks = [r for r in st if r.get("종류") == "ST"]
-    L = [f"# {day} 국내 시장 요약", "", f"전 종목 {len(st):,}개(주식 {len(stocks):,}) · 자료: seed자료/01_그날상태, 05_시장, 07_공시 · 거래대금 단위 억원", ""]
+    up = sum(num(r.get("전일대비율")) > 0 for r in stocks)
+    dn = sum(num(r.get("전일대비율")) < 0 for r in stocks)
+    halt = sum(num(r.get("누적거래량")) == 0 for r in stocks)
+    tv = sum(num(r.get("누적거래대금")) for r in stocks) / 1e8
+    at = (st[0].get("수집시각") or "") if st else ""
+    L = [f"# {day} 국내 시장 요약", "",
+         f"수집 상태: 상태 {len(st):,}종목 · 수집 {at} · 데이터 날짜 {day}", "",
+         f"전 종목 {len(st):,}개(주식 {len(stocks):,}) · 주식 상승 {up:,} / 하락 {dn:,} / 거래 없음 {halt:,} · 주식 거래대금 합계 {tv:,.0f}억 · 거래대금 단위 억원", ""]
 
     idx = read(f"{out}/05_시장/지수/{y}/{day}_국내지수.csv")
     main = [r for r in idx if r.get("지수코드") in ("KGG01P", "QGG01P", "K2G01P", "XGG01P")]
@@ -72,8 +79,9 @@ def kr(out, day):
     surge.sort(key=lambda r: -num(r.get("누적거래량")) / num(r.get("전일거래량")))
     L += table("거래량 급증 15 (전일 대비 배수, 거래대금 10억↑)", head + ["배수"],
                [row(r) + [fmt(num(r.get("누적거래량")) / num(r.get("전일거래량")), 1)] for r in surge[:15]])
-    hi = [r for r in stocks if num(r.get("52주최고가")) and num(r.get("주식현재가")) >= num(r.get("52주최고가"))]
-    lo = [r for r in stocks if num(r.get("52주최저가")) and 0 < num(r.get("주식현재가")) <= num(r.get("52주최저가"))]
+    traded = [r for r in stocks if num(r.get("누적거래량")) > 0]  # 거래정지 종목 제외
+    hi = [r for r in traded if num(r.get("52주최고가")) and num(r.get("고가")) >= num(r.get("52주최고가"))]  # 장중 신고가 경신
+    lo = [r for r in traded if num(r.get("52주최저가")) and 0 < num(r.get("저가")) <= num(r.get("52주최저가"))]
     L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -num(r.get("시가총액")))[:20]])
     L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -num(r.get("시가총액")))[:20]])
 
@@ -101,7 +109,12 @@ def us(out, day):
     for r in st:
         r["_val"] = num(r.get("현재가")) * num(r.get("누적거래량")) / 1e6  # 거래대금(백만달러)
         r["_cap"] = num(r.get("시가총액"))
-    L = [f"# {day} 미국 시장 요약 (뉴욕 날짜)", "", f"전 종목 {len(st):,}개 · 거래대금 = 종가×거래량(백만달러) · 시가총액은 메리츠 값 그대로", ""]
+    up = sum(num(r.get("전일대비율")) > 0 for r in st)
+    dn = sum(num(r.get("전일대비율")) < 0 for r in st)
+    at = (st[0].get("수집시각") or "") if st else ""
+    L = [f"# {day} 미국 시장 요약 (뉴욕 날짜)", "",
+         f"수집 상태: 상태 {len(st):,}종목 · 수집 {at}(한국 시각) · 데이터 날짜 {day}", "",
+         f"전 종목 {len(st):,}개 · 상승 {up:,} / 하락 {dn:,} · 거래대금 = 종가×거래량(백만달러) · 시가총액은 메리츠 값 그대로", ""]
     idx = read(f"{out}/05_시장/지수/{y}/{day}_미국지수.csv")
     L += table("지수", ["지수", "코드", "종가", "등락률%"],
                [[r.get("한글종목명"), r.get("지수코드"), r.get("현재지수"), r.get("전일대비율")] for r in idx])
@@ -117,8 +130,9 @@ def us(out, day):
     surge.sort(key=lambda r: -num(r.get("누적거래량")) / num(r.get("전일거래량")))
     L += table("거래량 급증 15 (전일 대비 배수, 거래대금 2천만$↑)", head + ["배수"],
                [row(r) + [fmt(num(r.get("누적거래량")) / num(r.get("전일거래량")), 1)] for r in surge[:15]])
-    hi = [r for r in st if num(r.get("52주최고가")) and num(r.get("현재가")) >= num(r.get("52주최고가"))]
-    lo = [r for r in st if num(r.get("52주최저가")) and 0 < num(r.get("현재가")) <= num(r.get("52주최저가"))]
+    traded = [r for r in st if num(r.get("누적거래량")) > 0]  # 거래 없는 종목 제외
+    hi = [r for r in traded if num(r.get("52주최고가")) and num(r.get("고가")) >= num(r.get("52주최고가"))]
+    lo = [r for r in traded if num(r.get("52주최저가")) and 0 < num(r.get("저가")) <= num(r.get("52주최저가"))]
     L += table(f"52주 신고가 {len(hi)}종목 (시총 상위 20)", head, [row(r) for r in sorted(hi, key=lambda r: -r["_cap"])[:20]])
     L += table(f"52주 신저가 {len(lo)}종목 (시총 상위 20)", head, [row(r) for r in sorted(lo, key=lambda r: -r["_cap"])[:20]])
     L += table("시가총액 상위 20", head, [row(r) for r in sorted(st, key=lambda r: -r["_cap"])[:20]])
