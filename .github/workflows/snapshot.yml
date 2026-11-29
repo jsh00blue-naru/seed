@@ -15,6 +15,14 @@ on:
         description: "시험용 종목 수 (0 = 전부)"
         required: false
         default: "20"
+      threads:
+        description: "동시 호출 수"
+        required: false
+        default: "8"
+      interval:
+        description: "호출 간격(초)"
+        required: false
+        default: "0.11"
 
 permissions:
   contents: write
@@ -52,7 +60,7 @@ jobs:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
           MERITZ_MAC: ${{ secrets.MERITZ_MAC }}
-        run: python3 -m seed.snapshot "${{ steps.pick.outputs.market }}" "/tmp/out.csv.gz" --limit "${{ steps.pick.outputs.limit }}"
+        run: python3 -m seed.snapshot "${{ steps.pick.outputs.market }}" "/tmp/out.csv.gz" --limit "${{ steps.pick.outputs.limit }}" --threads "${{ inputs.threads || 8 }}" --interval "${{ inputs.interval || 0.11 }}"
       - name: snapshots 브랜치에 저장
         run: |
           P="${{ steps.pick.outputs.path }}"

@@ -54,6 +54,7 @@ class Meritz:
         self._token = None
         self._last_call = 0.0
         self._lock = threading.Lock()
+        self.rate_limited = 0
         self.calls = 0
         self.issues = 0          # 이 실행에서 토큰을 새로 받은 횟수(다른 곳에서 같은 키로 토큰을 받으면 늘 수 있음)
 
@@ -124,7 +125,9 @@ class Meritz:
             if code in ok and status in (200, 201):
                 return data
             if code in RATE_LIMIT_CODES and attempt <= retries:
-                self.sleep(1.0 * attempt)
+                with self._lock:  # 전체 속도를 잠깐 늦춘다(스레드 하나만 쉬지 않게)
+                    self._last_call = max(self._last_call, self.clock()) + 0.3 * attempt
+                    self.rate_limited += 1
                 continue
             if code in TOKEN_CODES and not refreshed:
                 refreshed = True

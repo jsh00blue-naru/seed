@@ -83,7 +83,7 @@ def collect(client, market, items, threads=3, log=print, abort_after=30):
     with ThreadPoolExecutor(max_workers=threads) as ex:
         list(ex.map(work, range(len(items))))
     log(f"{market}: 성공 {state['ok']}/{len(items)}, 실패 {sum(fails.values())} {fails}, "
-        f"{time.time() - t0:.0f}초, 호출 {client.calls}")
+        f"{time.time() - t0:.0f}초, 호출 {client.calls}, 한도걸림 {getattr(client, 'rate_limited', 0)}")
     if state["stop"]:
         raise SystemExit(f"{market}: 처음부터 {abort_after}번 연속 실패로 중단 {fails}")
     return rows, fails
@@ -109,13 +109,14 @@ def main(argv=None):
     ap.add_argument("market", choices=["KR", "US"])
     ap.add_argument("out")
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--threads", type=int, default=3)
+    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--interval", type=float, default=0.11)
     a = ap.parse_args(argv)
     key, secret = os.environ.get("MERITZ_APP_KEY", ""), os.environ.get("MERITZ_APP_SECRET", "")
     if not key or not secret:
         raise SystemExit("MERITZ_APP_KEY / MERITZ_APP_SECRET 가 없습니다")
     mac = (os.environ.get("MERITZ_MAC") or "D6501F6181DD").replace(":", "").replace("-", "").upper()
-    client = Meritz(key, secret, mac, min_interval=0.12)
+    client = Meritz(key, secret, mac, min_interval=a.interval)
     items = targets(a.market)
     if a.limit:
         items = items[: a.limit]
