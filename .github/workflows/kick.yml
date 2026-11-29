@@ -19,5 +19,5 @@ jobs:
         run: |
           T=$(TZ=Asia/Seoul date -d "${{ inputs.date }} ${{ inputs.at }}" +%s); N=$(date +%s)
           W=$((T-N)); echo "기다림 ${W}초"; [ $W -gt 0 ] && sleep $W
-          gh workflow run report.yml -R "$GITHUB_REPOSITORY" -f mode="${{ inputs.mode }}" -f date="${{ inputs.date }}"
+          gh workflow run report.yml -R "$GITHUB_REPOSITORY" --ref main -f mode="${{ inputs.mode }}" -f date="${{ inputs.date }}"
           echo "실행함: ${{ inputs.mode }} ${{ inputs.date }}"
