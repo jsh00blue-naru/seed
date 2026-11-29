@@ -1,5 +1,5 @@
 name: report
-# 매일·주간 분석 보고서 (M-004). 한국 시각:
+# 매일·주간 분석 보고서 (M-004). 평일에 새 요약이 없으면(휴장) 준비를 건너뛰어 그날 보고서 없음. 한국 시각:
 #   평일  07:01 준비(날짜 폴더·빈 문서) · 07:36 합본 · 08:24 PDF·지메일 발송
 #   토요일 07:31 준비 · 08:06 합본 · 08:59 발송 (주간 보고서)
 # AI 셋은 각자 예약으로 날짜 폴더의 자기 문서에만 쓴다. 이 작업은 메리츠를 쓰지 않는다.
@@ -56,7 +56,24 @@ jobs:
       - name: 준비 — 날짜 폴더와 빈 문서(이미 있으면 그대로)
         if: steps.pick.outputs.mode == 'prep'
         run: |
-          python3 -m seed.report prep --dir work --date "${{ steps.pick.outputs.date }}"
+          D="${{ steps.pick.outputs.date }}"; Y=${D:0:4}
+          # 쉬는 날 건너뛰기(평일만): 지난 준비 이후 국내·미국 새 요약이 하나도 없으면 날짜 폴더를 만들지 않는다.
+          # (휴일 달력 없이 자료로 판단. 토요일 주간 보고서는 항상 만든다.)
+          NOW=""
+          for M in KR US; do
+            F=$( (rclone lsf "seed:seed자료/09_요약/$M/$((Y-1))"; rclone lsf "seed:seed자료/09_요약/$M/$Y") 2>/dev/null | grep '_요약.md$' | sort | tail -1)
+            NOW="$NOW $M:${F:0:10}"
+          done
+          MK="seed:seed자료/10_분석/마지막_요약.txt"
+          LAST=$(rclone cat "$MK" 2>/dev/null || true)
+          echo "요약 지금:$NOW / 지난 준비:$LAST"
+          if [ "$(TZ=Asia/Seoul date -d "$D" +%u)" != "6" ] && [ -n "$LAST" ] && [ "$NOW" = "$LAST" ]; then
+            echo "새 요약 없음(휴장) — 오늘은 보고서 없음"
+            printf '{"시각":"'"$(TZ=Asia/Seoul date '+%F %T')"'","작업":"매일보고서","거래일":"%s","결과":"휴장","내용":"새 요약 없음 — 보고서 건너뜀"}' "$D" > SUMMARY.json
+            exit 0
+          fi
+          echo "$NOW" > /tmp/mk.txt && rclone copyto /tmp/mk.txt "$MK"
+          python3 -m seed.report prep --dir work --date "$D"
           [ -d work/new ] || exit 0
           HAVE=$(rclone lsf "${{ steps.pick.outputs.dir }}" 2>/dev/null || true)
           for f in work/new/*.txt; do
@@ -83,7 +100,7 @@ jobs:
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt || true
           if [ -f work/발송완료.txt ]; then
             echo "이미 보냄"
-            printf '{"작업":"보고서발송","거래일":"%s","결과":"이미 보냄","내용":"중복 발송 안 함"}' "$D" > SUMMARY.json
+            printf '{"시각":"'"$(TZ=Asia/Seoul date '+%F %T')"'","작업":"보고서발송","거래일":"%s","결과":"이미 보냄","내용":"중복 발송 안 함"}' "$D" > SUMMARY.json
             exit 0
           fi
           mkdir -p sum
@@ -121,7 +138,7 @@ jobs:
           rclone lsf "$DIR"
           rclone purge "$DIR" -v
       - name: 수집일지
-        if: always() && steps.pick.outputs.mode == 'send'
+        if: always() && (steps.pick.outputs.mode == 'send' || (steps.pick.outputs.mode == 'prep' && hashFiles('SUMMARY.json') != ''))
         run: |
           J="seed:seed자료/00_안내/수집일지.csv"
           rclone copyto "$J" /tmp/old.csv 2>/dev/null || : > /tmp/old.csv
