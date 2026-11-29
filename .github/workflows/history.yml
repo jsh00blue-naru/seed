@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
     inputs:
       streams:
-        description: "kr_bars,us_bars,kr_flow,kr_fin 중 쉼표로"
-        default: "kr_bars,us_bars,kr_flow,kr_fin"
+        description: "kr_bars,us_bars,kr_flow,kr_fin,dart 중 쉼표로"
+        default: "kr_bars,us_bars,kr_flow,kr_fin,dart"
       budget:
         description: "시간 예산(분)"
         default: "300"
@@ -30,7 +30,7 @@ concurrency:
 jobs:
   history:
     runs-on: ubuntu-latest
-    timeout-minutes: 340
+    timeout-minutes: 355
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -40,19 +40,27 @@ jobs:
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: tools/rclone_setup.sh
+      - name: 공시 과거분 (DART, 한 번에 6천 호출까지)
+        if: inputs.streams == '' || contains(inputs.streams, 'dart')
+        continue-on-error: true
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          python3 -m seed.dart backfill --out dart_out --max-calls 6000
+          [ -d dart_out ] && rclone move dart_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
       - name: 받기
         env:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: |
-          python3 -m seed.history --streams "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin' }}" \
-            --budget-min "${{ inputs.budget || '300' }}" --limit "${{ inputs.limit || '0' }}"
+          python3 -m seed.history --streams "$(echo "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin' }}" | sed 's/,*dart//; s/^,//')" \
+            --budget-min "${{ inputs.budget || '270' }}" --limit "${{ inputs.limit || '0' }}"
       - name: 다 받았으면 예약 끄기
         if: github.event_name == 'schedule'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi
+          if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ] && [ "$(cat DART_LEFT 2>/dev/null || echo 0)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi
       - name: 수집일지 쓰기·점검
         if: always()
         run: |

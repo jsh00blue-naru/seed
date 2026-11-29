@@ -53,6 +53,12 @@ jobs:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: python3 -m seed.daily "${{ steps.pick.outputs.market }}" --out out --limit "${{ steps.pick.outputs.limit }}" ${{ steps.pick.outputs.force }}
+      - name: 공시(국내, 최근 7일)
+        if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.market == 'KR'
+        continue-on-error: true
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: python3 -m seed.dart daily --out out
       - name: 드라이브에 올리기
         if: hashFiles('TRADE_DATE') != ''
         env:

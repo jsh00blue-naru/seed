@@ -260,6 +260,9 @@ def main(argv=None):
     shutil.rmtree(os.path.join(a.out, ".tmp"), ignore_errors=True)
 
     names = [s for s in a.streams.split(",") if s]
+    if not names:
+        log("받을 스트림 없음")
+        return 0
     lists = {}
     for s in names:
         m = STREAMS[s][0]
