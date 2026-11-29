@@ -245,7 +245,7 @@ def main(argv=None):
     ap.add_argument("--streams", default="kr_bars,us_bars,kr_flow,kr_fin")
     ap.add_argument("--budget-min", type=float, default=300)
     ap.add_argument("--limit", type=int, default=0)
-    ap.add_argument("--threads", type=int, default=4, help="스트림마다 동시 종목 수")
+    ap.add_argument("--threads", type=int, default=10, help="스트림마다 동시 종목 수")
     ap.add_argument("--out", default="hist_out")
     ap.add_argument("--dest", default="seed:seed자료", help="rclone 목적지. 빈 값이면 올리지 않음")
     a = ap.parse_args(argv)
