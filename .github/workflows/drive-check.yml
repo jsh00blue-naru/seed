@@ -21,6 +21,6 @@ jobs:
           for d in 00_안내 01_그날상태/KR 01_그날상태/US 02_일봉/KR 02_일봉/US "03_투자자·프로그램/KR" 04_재무/KR 05_시장 06_종목목록 09_요약; do
             rclone mkdir "$R/$d"
           done
-          rclone copyto drive/읽어주세요.txt "$R/00_안내/읽어주세요.txt"
+          rclone copy drive "$R"
           rclone lsf -R --dirs-only "$R" | sort
           rclone lsf "$R/00_안내"

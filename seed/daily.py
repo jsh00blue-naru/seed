@@ -42,6 +42,12 @@ def _rows(d):
     return x or []
 
 
+def pmap(fn, xs, n=6):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=n) as ex:
+        return list(ex.map(fn, xs))
+
+
 def safe(client, path, params, log):
     try:
         return _rows(client.request("GET", path, params))
@@ -51,12 +57,15 @@ def safe(client, path, params, log):
 
 
 def trade_date(client, market):
-    """대표 지수의 최종거래일 YYYYMMDD."""
+    """대표 지수(코스피·나스닥) 일봉의 가장 최근 일자 YYYYMMDD = 마지막 거래일."""
     if market == "KR":
-        r = _rows(client.request("GET", "/market/v1/index/prices", {"iscd": "KGG01P"}))
+        r = _rows(client.request("GET", "/market/v1/index/candles/days", {"iscd": "KGG01P", "period_cls_code": "D"}))
     else:
-        r = _rows(client.request("GET", "/market/v1/overseas/index/prices", {"iscd": "NAS@IXIC"}))
-    return str((r[0] if r else {}).get("stck_last_tr_date") or "").strip()
+        r = _rows(client.request("GET", "/market/v1/overseas/index/candles/days",
+                                 {"iscd": "NAS@IXIC", "period_cls_code": "D"}))
+    ds = [str(x.get("date") or "").strip() for x in r]
+    ds = [d for d in ds if d.isdigit() and d != "00000000"]
+    return max(ds) if ds else ""
 
 
 def ymd(s):
@@ -77,8 +86,9 @@ def state_table(client, market, items, collected_at, log):
 def index_table(client, market, collected_at, log):
     api = "/market/v1/index/prices" if market == "KR" else "/market/v1/overseas/index/prices"
     t = Table(api)
-    for code in (KR_INDEX if market == "KR" else US_INDEX):
-        for r in safe(client, api, {"iscd": code}, log):
+    codes = KR_INDEX if market == "KR" else US_INDEX
+    for code, rows in zip(codes, pmap(lambda c: safe(client, api, {"iscd": c}, log), codes)):
+        for r in rows:
             if str(r.get("kor_isnm") or "").strip():  # 없는 코드는 빈 값으로 온다
                 t.add([("수집시각", collected_at), ("지수코드", code)], r)
     return t
@@ -86,12 +96,14 @@ def index_table(client, market, collected_at, log):
 
 def fx_tables(client, collected_at, log):
     fx = Table("/market/v1/overseas/fx/prices")
-    for code in FX:
-        for r in safe(client, "/market/v1/overseas/fx/prices", {"iscd": code}, log):
+    for code, rows in zip(FX, pmap(lambda c: safe(client, "/market/v1/overseas/fx/prices", {"iscd": c}, log), FX)):
+        for r in rows:
             fx.add([("수집시각", collected_at), ("코드", code)], r)
     cm = Table("/market/v1/overseas/commodities/prices")
-    for div, code in COMMODITY:
-        for r in safe(client, "/market/v1/overseas/commodities/prices", {"mrkt_div_code": div, "iscd": code}, log):
+    res = pmap(lambda dc: safe(client, "/market/v1/overseas/commodities/prices",
+                                {"mrkt_div_code": dc[0], "iscd": dc[1]}, log), COMMODITY)
+    for (div, code), rows in zip(COMMODITY, res):
+        for r in rows:
             cm.add([("수집시각", collected_at), ("코드", code)], r)
     return fx, cm
 
@@ -102,8 +114,9 @@ def ranking_tables(client, date, collected_at, log):
 
     def run(name, api, params_list):
         t = Table(api)
-        for label, p in params_list:
-            for i, r in enumerate(safe(client, api, p, log), 1):
+        res = pmap(lambda lp: safe(client, api, lp[1], log), params_list)
+        for (label, _), rows in zip(params_list, res):
+            for i, r in enumerate(rows, 1):
                 t.add([("수집시각", collected_at), ("구분", label), ("순위", i)], r)
         out[name] = t
 

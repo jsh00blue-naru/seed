@@ -1,0 +1,55 @@
+name: history
+# 과거분 받기(종목별 역사). 하루 세 번, 매일 수집과 겹치지 않는 시간에 최대 5시간씩 돌며 이어받는다.
+# 다 받으면(남은 종목 0) 이 예약을 스스로 끈다.
+#   07:10 KST = 22:10 UTC / 13:00 KST = 04:00 UTC / 00:30 KST = 15:30 UTC
+on:
+  schedule:
+    - cron: "10 22 * * *"
+    - cron: "0 4 * * *"
+    - cron: "30 15 * * *"
+  workflow_dispatch:
+    inputs:
+      streams:
+        description: "kr_bars,us_bars,kr_flow,kr_fin 중 쉼표로"
+        default: "kr_bars,us_bars,kr_flow,kr_fin"
+      budget:
+        description: "시간 예산(분)"
+        default: "300"
+      limit:
+        description: "스트림마다 종목 수 제한(0 = 없음)"
+        default: "0"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: meritz
+  cancel-in-progress: false
+
+jobs:
+  history:
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: rclone 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: tools/rclone_setup.sh
+      - name: 받기
+        env:
+          MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
+          MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
+        run: |
+          python3 -m seed.history --streams "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin' }}" \
+            --budget-min "${{ inputs.budget || '300' }}" --limit "${{ inputs.limit || '0' }}"
+      - name: 다 받았으면 예약 끄기
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi

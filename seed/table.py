@@ -69,7 +69,8 @@ class Table:
             if k in present and k not in seen:
                 seen.add(k)
                 ks.append(k)
-        return ks
+        first = [k for k in ks if k in ("date", "korea_date", "fnaf_yymm", "bsop_date")]
+        return first + [k for k in ks if k not in first]  # 날짜 열을 맨 앞에
 
     def to_bytes(self):
         ks = self.keys()

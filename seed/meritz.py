@@ -53,6 +53,7 @@ class Meritz:
         self.http, self.min_interval, self.sleep, self.clock, self.host = http, min_interval, sleep, clock, host
         self._token = None
         self._last_call = 0.0
+        self._last = {}          # API 경로별 마지막 호출 시각(메리츠 한도는 API마다 따로)
         self._lock = threading.Lock()
         self.rate_limited = 0
         self.calls = 0
@@ -63,7 +64,7 @@ class Meritz:
         body = urllib.parse.urlencode({
             "grant_type": "client_credentials", "client_id": self.appkey,
             "client_secret": self.appsecret, "scope": "login"}).encode()
-        self._pace()
+        self._pace("/oauth2/token")
         status, data = self.http("POST", self.host + "/oauth2/token",
                                  {"content-type": "application/x-www-form-urlencoded"}, body)
         tok, exp = data.get("access_token"), data.get("expires_in")
@@ -91,11 +92,12 @@ class Meritz:
         return self._issue_token()["access_token"]
 
     # ---- 호출 ----
-    def _pace(self):
-        # 여러 스레드가 같이 불러도 전체 호출 간격을 지킨다(메리츠: API마다 초당 10건).
+    def _pace(self, path=""):
+        # 여러 스레드가 같이 불러도 API 경로마다 호출 간격을 지킨다(메리츠: API마다 초당 10건).
         with self._lock:
             now = self.clock()
-            slot = max(now, self._last_call + self.min_interval)
+            slot = max(now, self._last.get(path, 0.0) + self.min_interval)
+            self._last[path] = slot
             self._last_call = slot
         if slot > now:
             self.sleep(slot - now)
@@ -111,7 +113,7 @@ class Meritz:
             if params:
                 url += "?" + urllib.parse.urlencode(params)
             data_bytes = json.dumps(body).encode() if body is not None else None
-            self._pace()
+            self._pace(path)
             with self._lock:
                 self.calls += 1
             try:
@@ -125,8 +127,8 @@ class Meritz:
             if code in ok and status in (200, 201):
                 return data
             if code in RATE_LIMIT_CODES and attempt <= retries:
-                with self._lock:  # 전체 속도를 잠깐 늦춘다(스레드 하나만 쉬지 않게)
-                    self._last_call = max(self._last_call, self.clock()) + 0.3 * attempt
+                with self._lock:  # 이 API 속도를 잠깐 늦춘다(스레드 하나만 쉬지 않게)
+                    self._last[path] = max(self._last.get(path, 0.0), self.clock()) + 0.3 * attempt
                     self.rate_limited += 1
                 continue
             if code in TOKEN_CODES and not refreshed:

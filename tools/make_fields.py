@@ -12,8 +12,8 @@ def props(schema):
 
 def main(src):
     spec = json.load(open(src, encoding="utf-8"))
-    out = {}
-    for path, ops in spec["paths"].items():
+    out = {}  # 응답 필드는 설명서 순서 그대로
+    for path, ops in sorted(spec["paths"].items()):
         if not (path.startswith("/market/") or path.startswith("/reference/")):
             continue
         op = ops.get("get")
@@ -28,7 +28,7 @@ def main(src):
             f[k] = {"t": (v.get("title") or k).strip(), "d": " ".join((v.get("description") or "").split())[:300]}
         if f:
             out[path] = {"name": op.get("summary", ""), "fields": f}
-    json.dump(out, open("seed/data/fields.json", "w", encoding="utf-8"), ensure_ascii=False, indent=0, sort_keys=True)
+    json.dump(out, open("seed/data/fields.json", "w", encoding="utf-8"), ensure_ascii=False, indent=0)
     print(len(out), "APIs")
 
 

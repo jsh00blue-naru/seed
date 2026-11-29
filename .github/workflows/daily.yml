@@ -61,6 +61,7 @@ jobs:
           tools/rclone_setup.sh
           DEST="seed:seed자료"; [ "${{ steps.pick.outputs.limit }}" != "0" ] && DEST="seed:seed자료/99_시험"
           rclone copy out "$DEST" --transfers 4 --stats-one-line -v 2>&1 | grep -vE 'DEBUG' | tail -20
+          rclone copy drive seed:seed자료 --stats-one-line 2>&1 | tail -2   # 안내 파일
       - name: snapshots 브랜치에 사본
         if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.limit == '0'
         run: |
