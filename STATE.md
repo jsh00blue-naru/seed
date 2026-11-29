@@ -12,6 +12,8 @@
 | 과거분 | `history.yml` → `seed/history.py` | 07:10·13:00·00:30 KST, 최대 5시간 | 종목별 일봉·투자자·프로그램·재무. 이어받기(드라이브 `00_안내/진행/*_v2.txt`). 다 받으면 예약 스스로 끔 |
 | 점검 | `drive-check.yml`, `probe.yml` | 손으로 | 드라이브 연결 확인 / 자료별 기간 실측 |
 
+- 자동 점검: daily·history 끝마다 드라이브 `00_안내/수집일지.csv` 에 한 줄(정상/경고/실패/휴장/진행중/완료). 경고·실패면 그 단계가 실패 → GitHub 가 사용자 메일로 알림. 기준은 `seed/daily.py` `check()`(상태 95% 미만, 지수 0, 순위 0, 환율 10 미만, 원자재 25 미만, 종목목록 부족). 기록 도구 `tools/journal.py`.
+
 - 비밀값: MERITZ_APP_KEY, MERITZ_APP_SECRET, RCLONE_CONF (사용자 입력). MAC 은 코드 기본값 D6501F6181DD.
 - 드라이브 연결: 사용자 구글 클라우드 프로젝트 `seed`의 OAuth 클라이언트, 권한 drive.file(seed 가 만든 파일만), 앱 게시됨. 홈·개인정보 페이지는 공개 저장소 `seed-app`(GitHub Pages).
 - 한글 열 이름: `seed/data/fields.json`(메리츠 openapi.json 에서 `tools/make_fields.py` 로 생성). 설명 파일 `drive/00_안내/항목설명.csv`(`tools/make_guide.py`).

@@ -310,6 +310,15 @@ def main(argv=None):
     log("API별 호출: " + ", ".join(f"{k.split('/v1/')[-1]} {v}" for k, v in sorted(c.by_path.items(), key=lambda kv: -kv[1])))
     with open("HIST_LEFT", "w") as f:
         f.write(str(sum(lefts.values())))
+    import json
+    left = sum(lefts.values())
+    bad = {k: v for k, v in x.errors.items() if k not in ("IGW50002", "EGW00200")}
+    with open("SUMMARY.json", "w", encoding="utf-8") as f:
+        json.dump({"시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "작업": "과거분", "시장": "", "거래일": "",
+                   "결과": "완료" if left == 0 else "진행중", "걸린초": round(time.time() - t0), "호출": c.calls,
+                   "내용": "이번 " + " · ".join(f"{k} {v[0]}종목" for k, v in stats.items())
+                   + " / 남은 " + " · ".join(f"{k} {v}" for k, v in lefts.items())
+                   + (f" / 오류 {bad}" if bad else "")}, f, ensure_ascii=False)
     return 0
 
 

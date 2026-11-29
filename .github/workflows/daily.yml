@@ -72,3 +72,14 @@ jobs:
           mkdir -p "$(dirname "$P")" && cp /tmp/day.tar.gz "$P"
           git add "$P" && git commit -qm "daily $P" && git push -q origin snapshots
           echo "사본: $P"
+      - name: 수집일지 쓰기·점검 (경고·실패면 이 단계가 실패 → 메일)
+        if: always()
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          J="seed:seed자료/00_안내/수집일지.csv"
+          rclone copyto "$J" /tmp/old.csv 2>/dev/null || : > /tmp/old.csv
+          set +e; python3 tools/journal.py /tmp/old.csv /tmp/new.csv 매일 "${{ steps.pick.outputs.market }}"; rc=$?; set -e
+          rclone copyto /tmp/new.csv "$J"
+          exit $rc

@@ -53,3 +53,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi
+      - name: 수집일지 쓰기·점검
+        if: always()
+        run: |
+          J="seed:seed자료/00_안내/수집일지.csv"
+          rclone copyto "$J" /tmp/old.csv 2>/dev/null || : > /tmp/old.csv
+          set +e; python3 tools/journal.py /tmp/old.csv /tmp/new.csv 과거분 ""; rc=$?; set -e
+          rclone copyto /tmp/new.csv "$J"
+          exit $rc

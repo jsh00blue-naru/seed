@@ -8,6 +8,7 @@ out/ 의 폴더 구조는 구글 드라이브 seed자료/ 와 같다(워크플�
 실행: python3 -m seed.daily KR|US [--out out] [--limit N] [--force]
 """
 import argparse
+import json
 import os
 import sys
 import time
@@ -151,6 +152,30 @@ def master_table(market, collected_at):
     return t
 
 
+def write_summary(rec):
+    """작업 결과 한 줄 — 워크플로가 드라이브 00_안내/수집일지.csv 에 덧붙인다."""
+    with open(os.path.join(os.getcwd(), "SUMMARY.json"), "w", encoding="utf-8") as f:
+        json.dump(rec, f, ensure_ascii=False)
+
+
+def check(m, n_items, counts, test=False):
+    """평소보다 크게 모자라면 경고 목록을 돌려준다."""
+    w = []
+    if counts["상태"] < n_items * 0.95:
+        w.append(f"상태 {counts['상태']}/{n_items}")
+    if counts["지수"] == 0:
+        w.append("지수 0")
+    if not test and counts["종목목록"] < (2000 if m == "KR" else 8000):
+        w.append(f"종목목록 {counts['종목목록']}")
+    if m == "KR" and counts.get("순위", 0) == 0:
+        w.append("순위 0")
+    if m == "US" and counts.get("환율", 0) < 10:
+        w.append(f"환율 {counts.get('환율', 0)}")
+    if m == "US" and counts.get("원자재", 0) < 25:
+        w.append(f"원자재 {counts.get('원자재', 0)}")
+    return w
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("market", choices=["KR", "US"])
@@ -168,15 +193,19 @@ def main(argv=None):
     today = datetime.now(KST if m == "KR" else NY).strftime("%Y%m%d")
     td = trade_date(c, m)
     log(f"{m}: 오늘 {today}, 최종거래일 {td}")
+    at = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
+    rec = {"시각": at, "작업": "매일", "시장": m, "거래일": ymd(td) if td else "", "결과": "", "걸린초": 0,
+           "호출": 0, "내용": ""}
     if td != today and not a.force:
         log(f"{m}: 휴장일이라 받지 않음")
         open(os.path.join(os.getcwd(), "HOLIDAY"), "w").close()
+        rec.update(결과="휴장", 호출=c.calls, 내용=f"오늘 {ymd(today)}, 마지막 거래일 {ymd(td) if td else '?'}")
+        write_summary(rec)
         return 0
     d = td or today
     day, yy = ymd(d), d[:4]
     tag = "" if not a.limit else f"_시험{a.limit}"
     kn = "국내" if m == "KR" else "미국"
-    at = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
     o = a.out
     t0 = time.time()
 
@@ -186,20 +215,37 @@ def main(argv=None):
     log(f"{m}: 대상 {len(items)}종목")
     st = state_table(c, m, items, at, log)
     st.save(f"{o}/01_그날상태/{m}/{yy}/{day}_{kn}_상태{tag}.csv")
+    counts = {"상태": len(st)}
     if len(st) < len(items) * 0.5:
+        rec.update(결과="실패", 호출=c.calls, 걸린초=round(time.time() - t0), 내용=f"상태 {len(st)}/{len(items)} — 절반도 못 받음")
+        write_summary(rec)
         raise SystemExit(f"{m}: 절반도 못 받음({len(st)}/{len(items)})")
 
-    index_table(c, m, at, log).save(f"{o}/05_시장/지수/{yy}/{day}_{kn}지수{tag}.csv")
+    it = index_table(c, m, at, log)
+    it.save(f"{o}/05_시장/지수/{yy}/{day}_{kn}지수{tag}.csv")
+    counts["지수"] = len(it)
     if m == "KR":
+        counts["순위"] = 0
         for name, t in ranking_tables(c, d, at, log).items():
+            counts["순위"] += len(t)
             if len(t):
                 t.save(f"{o}/05_시장/순위/{yy}/{day}_{name}{tag}.csv")
     else:
         fx, cm = fx_tables(c, at, log)
         fx.save(f"{o}/05_시장/환율/{yy}/{day}_환율{tag}.csv")
         cm.save(f"{o}/05_시장/원자재/{yy}/{day}_원자재{tag}.csv")
-    master_table(m, at).save(f"{o}/06_종목목록/{m}/{yy}/{day}_{kn}_종목목록{tag}.csv")
-    log(f"{m}: 끝 {time.time() - t0:.0f}초, 호출 {c.calls}, 한도걸림 {c.rate_limited}")
+        counts["환율"], counts["원자재"] = len(fx), len(cm)
+    mt = master_table(m, at)
+    mt.save(f"{o}/06_종목목록/{m}/{yy}/{day}_{kn}_종목목록{tag}.csv")
+    counts["종목목록"] = len(mt)
+    secs = round(time.time() - t0)
+    log(f"{m}: 끝 {secs}초, 호출 {c.calls}, 한도걸림 {c.rate_limited}, {counts}")
+    warn = check(m, len(items), counts, test=bool(a.limit))
+    rec.update(결과="경고" if warn else "정상", 걸린초=secs, 호출=c.calls,
+               내용=" · ".join(f"{k} {v}" for k, v in counts.items()) + (f" / 경고: {', '.join(warn)}" if warn else ""))
+    if a.limit:
+        rec["결과"] += "(시험)"
+    write_summary(rec)
     with open(os.path.join(os.getcwd(), "TRADE_DATE"), "w") as f:
         f.write(day)
     return 0
