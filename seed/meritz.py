@@ -53,7 +53,7 @@ class Meritz:
         self.http, self.min_interval, self.sleep, self.clock, self.host = http, min_interval, sleep, clock, host
         self._token = None
         self._last_call = 0.0
-        self._last = {}          # API 경로별 마지막 호출 시각(메리츠 한도는 API마다 따로)
+        self.by_path = {}        # API 경로별 호출 수(기록용)
         self._lock = threading.Lock()
         self.rate_limited = 0
         self.calls = 0
@@ -93,12 +93,13 @@ class Meritz:
 
     # ---- 호출 ----
     def _pace(self, path=""):
-        # 여러 스레드가 같이 불러도 API 경로마다 호출 간격을 지킨다(메리츠: API마다 초당 10건).
+        # 여러 스레드가 같이 불러도 전체 호출 간격을 지킨다.
+        # 실측(2026-11-29): 설명서는 'API마다 초당 10건'이지만 실제로는 앱키 전체로 초당 약 10건에서 막힌다.
         with self._lock:
             now = self.clock()
-            slot = max(now, self._last.get(path, 0.0) + self.min_interval)
-            self._last[path] = slot
+            slot = max(now, self._last_call + self.min_interval)
             self._last_call = slot
+            self.by_path[path] = self.by_path.get(path, 0) + 1
         if slot > now:
             self.sleep(slot - now)
 
@@ -127,8 +128,8 @@ class Meritz:
             if code in ok and status in (200, 201):
                 return data
             if code in RATE_LIMIT_CODES and attempt <= retries:
-                with self._lock:  # 이 API 속도를 잠깐 늦춘다(스레드 하나만 쉬지 않게)
-                    self._last[path] = max(self._last.get(path, 0.0), self.clock()) + 0.3 * attempt
+                with self._lock:  # 전체 속도를 잠깐 늦춘다(스레드 하나만 쉬지 않게)
+                    self._last_call = max(self._last_call, self.clock()) + 0.3 * attempt
                     self.rate_limited += 1
                 continue
             if code in TOKEN_CODES and not refreshed:

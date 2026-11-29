@@ -83,9 +83,9 @@ class Ctx:
             def d(r):
                 return str(r.get("date") or "").strip()
 
-            def past(page):  # 연속조회가 요청 기간보다 과거로 넘어가면 그만 받는다
+            def past(page):  # 그 해 1월까지 왔거나 과거로 넘어가면 다음 쪽은 안 받는다(보통 한 해가 한 쪽에 다 옴)
                 ds = [d(r) for r in page if d(r).isdigit() and d(r) != "00000000"]
-                return bool(ds) and min(ds) < lo
+                return not ds or min(ds) <= f"{y}0131"
             rows = self.get(path, dict(base, **{"from": lo, "to": hi}), stop=past)
             rows = [r for r in rows if lo <= d(r) <= hi]  # 그 해 것만
             for r in rows:
@@ -253,7 +253,7 @@ def main(argv=None):
     if not key or not secret:
         raise SystemExit("MERITZ_APP_KEY / MERITZ_APP_SECRET 가 없습니다")
     log = lambda s: print(time.strftime("%H:%M:%S ") + s, flush=True)  # noqa: E731
-    c = Meritz(key, secret, os.environ.get("MERITZ_MAC") or "D6501F6181DD", min_interval=0.11)
+    c = Meritz(key, secret, os.environ.get("MERITZ_MAC") or "D6501F6181DD", min_interval=0.105)
     c.token()
     t0 = time.time()
     x = Ctx(c, a.out, log, t0 + a.budget_min * 60)
@@ -307,6 +307,7 @@ def main(argv=None):
     up.join(timeout=5)
     up.flush()
     log(f"끝: {time.time() - t0:.0f}초 · 호출 {c.calls} · 한도걸림 {c.rate_limited} · 오류 {x.errors or '없음'} · 남은 {lefts}")
+    log("API별 호출: " + ", ".join(f"{k.split('/v1/')[-1]} {v}" for k, v in sorted(c.by_path.items(), key=lambda kv: -kv[1])))
     with open("HIST_LEFT", "w") as f:
         f.write(str(sum(lefts.values())))
     return 0
