@@ -65,10 +65,10 @@ class Ctx:
         if first:
             self.log(f"  참고: {where} → {getattr(e, 'code', '')} {getattr(e, 'msg', '')[:60]}")
 
-    def get(self, path, params, pages=5):
+    def get(self, path, params, pages=5, stop=None):
         try:
             if pages > 1:
-                return self.c.get_pages(path, params, max_pages=pages)
+                return self.c.get_pages(path, params, max_pages=pages, stop=stop)
             return rows_of(self.c.request("GET", path, params))
         except (MeritzError, TransportError) as e:
             self.err(getattr(e, "code", type(e).__name__))
@@ -78,8 +78,16 @@ class Ctx:
         """올해부터 한 해씩 과거로. 자료가 나온 뒤 빈 해를 만나면 멈춘다."""
         seen = False
         for y in range(THIS_YEAR, first - 1, -1):
-            rows = [r for r in self.get(path, dict(base, **{"from": f"{y}0101", "to": f"{y}1231"}))
-                    if str(r.get("date") or "").strip() not in ("", "00000000")]
+            lo, hi = f"{y}0101", f"{y}1231"
+
+            def d(r):
+                return str(r.get("date") or "").strip()
+
+            def past(page):  # 연속조회가 요청 기간보다 과거로 넘어가면 그만 받는다
+                ds = [d(r) for r in page if d(r).isdigit() and d(r) != "00000000"]
+                return bool(ds) and min(ds) < lo
+            rows = self.get(path, dict(base, **{"from": lo, "to": hi}), stop=past)
+            rows = [r for r in rows if lo <= d(r) <= hi]  # 그 해 것만
             for r in rows:
                 table.add([("구분", label)], r)
             if rows:
