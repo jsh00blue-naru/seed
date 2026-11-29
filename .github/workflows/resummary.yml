@@ -1,0 +1,36 @@
+name: resummary
+# 요약(09_요약)만 다시 만들기. 메리츠를 부르지 않는다 — 드라이브에서 그날 파일을 내려받아 seed.summary 실행 후 다시 올린다.
+on:
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "KR 또는 US"
+        required: true
+        default: KR
+      date:
+        description: "데이터 날짜 YYYY-MM-DD"
+        required: true
+
+jobs:
+  resummary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 다시 만들기
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          M="${{ inputs.market }}"; D="${{ inputs.date }}"; Y=${D:0:4}
+          S="seed:seed자료"
+          for p in "01_그날상태/$M/$Y" "05_시장/지수/$Y" "05_시장/순위/$Y" "05_시장/환율/$Y" "05_시장/원자재/$Y" "06_종목목록/$M/$Y" "07_공시/$M/$Y"; do
+            rclone copy "$S/$p" "out/$p" --include "${D}_*" 2>/dev/null || true
+          done
+          find out -type f | sed 's|^out/||'
+          python3 -m seed.summary "$M" "$D" --out out
+          rclone copy out/09_요약 "$S/09_요약" -v 2>&1 | grep -E 'Copied|ERROR' || true
+          echo "-----"; head -c 6000 out/09_요약/$M/$Y/*.md
