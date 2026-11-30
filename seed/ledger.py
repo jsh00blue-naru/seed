@@ -1,4 +1,4 @@
-"""주목 종목 장부 — 보고서 7절(주목 종목)에 나온 종목을 쌓고, 1·5·20거래일 뒤 수익률을 매일 채운다(모의 매매, 주문 없음).
+"""주목 종목 장부 — 보고서 7절(주목 종목)에 나온 종목을 쌓고, 1·5·10·20거래일 뒤 수익률을 매일 채운다(모의 매매, 주문 없음).
 
 장부: 드라이브 seed자료/11_장부/주목종목_장부.csv (한 줄 = 보고서 하루의 종목 하나)
   보고서날짜, 시장, 종목코드, 종목명, 고른AI(벼리·나루·가람 중), 기준일(보고서가 본 마지막 거래일), 기준가, 기준지수,
@@ -19,7 +19,7 @@ import sys
 
 from seed.brief import section7
 
-H = (1, 5, 20)
+H = (1, 5, 10, 20)
 COLS = ["보고서날짜", "시장", "종목코드", "종목명", "고른AI", "기준일", "기준가", "기준지수"] + \
     [f"{h}일_{c}" for h in H for c in ("날짜", "가격", "수익률%", "지수대비%")]
 AIS = ("벼리", "나루", "가람")
@@ -104,6 +104,9 @@ def parse_picks(text, market, stocks):
 
 def update(led, market, day, out, prev, dates, base_root):
     rows = read(led)
+    for r in rows:   # 칸이 늘어난 경우(예: 10일 추가) 빈 칸으로
+        for c in COLS:
+            r.setdefault(c, "")
     added = 0
     # 1) 새 보고서의 주목 종목 추가
     text = open(os.path.join(prev, "가람_보고서.txt"), encoding="utf-8-sig").read() \
@@ -162,8 +165,8 @@ def scoreboard(rows, market=None):
     for name, g in groups:
         cells = [name, str(len(g))]
         for h in H:
-            v = [num(r[f"{h}일_수익률%"]) for r in g if r[f"{h}일_수익률%"] != ""]
-            x = [num(r[f"{h}일_지수대비%"]) for r in g if r[f"{h}일_지수대비%"] != ""]
+            v = [num(r.get(f"{h}일_수익률%")) for r in g if r.get(f"{h}일_수익률%", "") != ""]
+            x = [num(r.get(f"{h}일_지수대비%")) for r in g if r.get(f"{h}일_지수대비%", "") != ""]
             cells += [f"{sum(v) / len(v):+.2f} ({len(v)})" if v else "-",
                       f"{sum(x) / len(x):+.2f}" if x else "-",
                       f"{sum(1 for y in x if y > 0) / len(x) * 100:.0f}%" if x else "-"]

@@ -436,6 +436,11 @@ def us(out, day, prev=None):
             cards.append([nm, num(r.get("현재지수")), num(r.get("전일대비율"))])
     macro = [[n, num(r.get("현재가")), num(r.get("전일대비율"))] for n, r in
              (("원/달러", usd), ("달러인덱스", dxy), ("WTI", wti), ("금", gold)) if r]
+    # 금리: 메리츠에 국채 금리가 없어 미국 국채 ETF 값으로 방향만(값이 내리면 금리는 오름)
+    for tk, nm in (("IEF", "미 국채7~10년 ETF(IEF)"), ("TLT", "미 국채20년+ ETF(TLT)")):
+        r = next((x for x in st if x.get("종목코드") == tk), None)
+        if r:
+            macro.append([nm, num(r.get("현재가")), num(r.get("전일대비율"))])
     DASH.update({"cards": cards, "macro": macro, "breadth": [up, dn, len(hi), len(lo)],
                  "sectors": [[x[0], x[5]] for x in sec]})
     return L[:5] + [""] + head5 + L[5:]
@@ -458,12 +463,12 @@ def main(argv=None):
         mine = [r for r in rows if r["시장"] == a.market]
         if mine:
             lines += [f"## 주목 종목 장부 — 성적 ({'국내' if a.market == 'KR' else '미국'}, 모의, 주문 없음)", "",
-                      "보고서 7절 종목을 기준일 종가에 샀다고 보고 1·5·20거래일 뒤 수익률. 지수대비 = 종목 − 같은 기간 지수(국내 코스피/코스닥, 미국 S&P 500). 괄호 = 건수", ""]
+                      "보고서가 새로 편입한 종목을 기준일 종가에 샀다고 보고 1·5·10·20거래일 뒤 수익률. 지수대비 = 종목 − 같은 기간 지수(국내 코스피/코스닥, 미국 S&P 500). 괄호 = 건수", ""]
             lines += ledger.scoreboard(rows, a.market) + [""]
             recent = sorted(mine, key=lambda r: r["보고서날짜"], reverse=True)[:12]
-            lines += table("장부 최근 종목", ["보고서", "종목", "고른AI", "기준일", "1일%", "5일%", "20일%"],
+            lines += table("장부 최근 종목", ["보고서", "종목", "고른AI", "기준일", "1일%", "5일%", "10일%", "20일%"],
                            [[r["보고서날짜"], r["종목명"], r["고른AI"], r["기준일"], r["1일_수익률%"] or "-",
-                             r["5일_수익률%"] or "-", r["20일_수익률%"] or "-"] for r in recent])
+                             r.get("5일_수익률%") or "-", r.get("10일_수익률%") or "-", r.get("20일_수익률%") or "-"] for r in recent])
     if not lines:
         print("요약: 상태 파일 없음 — 건너뜀")
         return 0
@@ -483,6 +488,7 @@ def main(argv=None):
         DASH["watch"] = [{"상태": watch.status_mark(r), "종목": r["종목명"], "코드": r["종목코드"], "편입": r["편입보고서"],
                           "수익률": num(r["수익률%"]) if r["수익률%"] else 0.0, "지수대비": num(r["지수대비%"]) if r["지수대비%"] else None,
                           "경과": r["경과일"], "AI": r["고른AI"], "판단": r["최근판단"], "사유": r["편출사유"],
+                          "편입가": r["편입가"], "현재가": r["최근가"] or r["편입가"],
                           "흐름": [x for x in r["흐름"].split(";") if x]} for r in live + gone]
     if a.ledger and os.path.exists(a.ledger):
         from seed import ledger as lg
@@ -491,8 +497,8 @@ def main(argv=None):
         for name in ("전체",) + lg.AIS:
             g = rows if name == "전체" else [r for r in rows if name in r["고른AI"]]
             for h in lg.H:
-                x = [num(r[f"{h}일_지수대비%"]) for r in g if r[f"{h}일_지수대비%"] not in ("", None)]
-                sc.setdefault(name, {})[str(h)] = [sum(x) / len(x), len(x)] if x else None
+                x = [num(r.get(f"{h}일_지수대비%")) for r in g if r.get(f"{h}일_지수대비%") not in ("", None)]
+                sc.setdefault(name, {})[str(h)] = [sum(x) / len(x), len(x), sum(1 for y in x if y > 0) / len(x) * 100] if x else None
         DASH["score"] = sc
     kn = "국내" if a.market == "KR" else "미국"
     p = f"{a.out}/09_요약/{a.market}/{a.day[:4]}/{a.day}_{kn}_요약.md"

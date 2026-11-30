@@ -221,7 +221,8 @@ def render(ok, wrong, unknown, disc, basis, dates):
     dd = " · ".join(f"{k} {v}" for k, v in dates.items()) or "원자료 없음"
     nw = len(wrong) + sum(1 for s, *_ in disc if s == "틀림")
     L = [f"## 자동 숫자 검증 (GitHub, 원자료 기준일 {dd})", "",
-         f"대조 {len(ok) + len(wrong) + len(basis)}건 · 일치 {len(ok)} · **틀림 {nw}** · 기준 차이 {len(basis)} · 확인 못 함 {len(unknown) + sum(1 for s, *_ in disc if s != '틀림')}", ""]
+         f"대조 {len(ok) + len(wrong) + len(basis)}건(일치 {len(ok)} · 틀림 {len(wrong)} · 기준 차이 {len(basis)}) · "
+         f"공시 틀림 {sum(1 for s, *_ in disc if s == '틀림')} · **틀림 합계 {nw}** · 확인 못 함 {len(unknown) + sum(1 for s, *_ in disc if s != '틀림')}", ""]
     if wrong or any(s == "틀림" for s, *_ in disc):
         L += ["### 틀림", ""]
         L += [f"- {c} → {why}" for c, why in wrong]

@@ -30,7 +30,8 @@ CSS2 = R.CSS + """
 .prog i { display: block; height: 5pt; background: #888; }
 .concl { border: 2px solid #333; padding: 5pt 8pt; font-size: 10.5pt; font-weight: bold; margin: 6pt 0; }
 td.num { text-align: right; white-space: nowrap; }
-table { font-size: 7.8pt; } td, th { padding: 1pt 3pt; }
+table { font-size: 8.3pt; } td, th { padding: 1.5pt 3pt; }
+body { font-size: 10pt; }
 """
 
 
@@ -58,7 +59,8 @@ def cards(dk, du):
         out.append((n, v, p))
     if not out:
         return ""
-    return "<div class='cards'>" + "".join(
+    note = ("<div class='meta'>※ 미 국채 ETF 는 금리 대신: ETF ▼ = 금리 ▲</div>" if any("국채" in n for n, _, _ in out) else "")
+    return note + "<div class='cards'>" + "".join(
         f"<div class='card'><div class='n'>{esc(n)}</div><div class='v'>{v:,.2f}</div>{arrow(p)}</div>" for n, v, p in out) + "</div>"
 
 
@@ -122,27 +124,29 @@ def watch_table(dk, du):
         for w in (d or {}).get("watch", []):
             rows.append((mk, w))
     if not rows:
-        return "<p class='meta'>관찰 목록 없음 — 보고서 '관찰 목록 판단'의 편입 종목이 다음 수집 때 들어옵니다.</p>"
-    h = ["<table><tr><th>상태</th><th>시장</th><th>종목</th><th>편입</th><th>편입 뒤</th><th>흐름</th>"
+        return "<p class='meta'>관찰 목록 없음 — 보고서 '관찰 목록 판단'의 편입 종목이 다음 수집 때 들어옵니다(국내 그날 밤, 미국 다음 날 새벽).</p>"
+    h = ["<table><tr><th>상태</th><th>시장</th><th>종목</th><th>편입일</th><th>편입가 → 현재가</th><th>편입 뒤</th><th>흐름</th>"
          "<th>지수 대비</th><th>경과</th><th>고른 AI</th></tr>"]
     for mk, w in rows:
         k = int(w.get("경과") or 0)
-        prog = f"<span class='prog'><i style='width:{min(k / 20 * 100, 100):.0f}%'></i></span> {k}/20"
-        st = esc(w["상태"]) + (f"<br><span class='meta'>{esc(w['사유'])}</span>" if w.get("사유") else "")
-        h.append(f"<tr><td>{st}</td><td>{mk}</td><td>{esc(w['종목'])}</td><td class='num'>{esc(w['편입'][5:])}</td>"
+        prog = f"<span style='white-space:nowrap'><span class='prog'><i style='width:{min(k / 20 * 100, 100):.0f}%'></i></span> {k}/20</span>"
+        st = esc(w["상태"].split(" ")[0]) + (f"<br><span class='meta'>{esc(w['사유'])}</span>" if w.get("사유") else "")
+        h.append(f"<tr><td>{st}</td><td style='white-space:nowrap'>{mk}</td><td>{esc(w['종목'])}</td><td class='num'>{esc(w['편입'][5:])}</td>"
+                 f"<td class='num'>{esc(w.get('편입가', ''))} → {esc(w.get('현재가', ''))}</td>"
                  f"<td class='num'>{arrow(w['수익률'])}</td><td>{spark_svg(w.get('흐름', []))}</td>"
                  f"<td class='num'>{arrow(w.get('지수대비'))}</td><td>{prog}</td><td>{esc(w['AI'])}</td></tr>")
-    h.append("</table><p class='meta'>● 관찰 · ★ 목표(+20%) 근접 · ⚠ 손절(−10%) 근접 · ✕ 편출. 20거래일이 지나거나 AI 둘 이상이 빼자고 하면 편출. 모의 관리(주문 없음)</p>")
+    h.append("</table><p class='meta'>이 표 = 어젯밤까지 수집한 종가 기준. 아래 '오늘 판단'의 편입은 오늘 밤(국내)·내일 새벽(미국) 수집 때 이 표에 들어옵니다.<br>● 관찰 · ★ 목표(+20%) 근접 · ⚠ 손절(−10%) 근접 · ✕ 편출. 20거래일이 지나거나 AI 둘 이상이 빼자고 하면 편출. 모의 관리(주문 없음)</p>")
     return "".join(h)
 
 
-def cand_table(d, title):
+def cand_table(d, title, us=False):
     c = (d or {}).get("cand") or []
     if not c:
         return ""
+    name = (lambda n, code: f"{code} <span class='meta'>{esc(str(n)[:14].title())}</span>") if us else (lambda n, code: esc(n))
     return (f"<div class='sec'>{esc(title)}</div><table><tr><th>종목</th><th>등락</th><th>점수</th><th>이유</th></tr>"
-            + "".join(f"<tr><td>{esc(str(n)[:16])}</td><td class='num'>{arrow(p)}</td><td class='num'>{'■' * int(s)}</td>"
-                      f"<td>{esc(t)}</td></tr>" for n, _, p, s, t in c[:8]) + "</table>")
+            + "".join(f"<tr><td>{name(n, code)}</td><td class='num'>{arrow(p)}</td><td class='num'>{'■' * int(s)}</td>"
+                      f"<td>{esc(t)}</td></tr>" for n, code, p, s, t in c[:8]) + "</table>")
 
 
 def scoreboard(dk, du):
@@ -152,12 +156,13 @@ def scoreboard(dk, du):
         if not sc:
             continue
         part = []
-        for h in ("1", "5", "20"):
-            items = [[f"{who} ({sc[who][h][1]})", sc[who][h][0]] for who in sc if sc[who].get(h)]
+        for h in ("1", "5", "10", "20"):
+            items = [[f"{who} ({sc[who][h][1]}건, 이긴 {sc[who][h][2]:.0f}%)" if len(sc[who][h]) > 2 else f"{who} ({sc[who][h][1]})",
+                      sc[who][h][0]] for who in sc if sc[who].get(h)]
             if items:
                 part.append(f"<div class='meta'><b>{h}거래일 뒤</b></div>" + diverge(items))
         if part:
-            out.append(f"<div class='sec'>{mk} — 보고서가 고른 종목, 지수보다 얼마나 더 갔나 (평균 %p, 괄호 = 건수)</div>" + "".join(part))
+            out.append(f"<div class='sec'>{mk} — 보고서가 고른 종목, 지수보다 얼마나 더 갔나 (평균 %p · 건수 · 지수를 이긴 비율)</div>" + "".join(part))
     return "".join(out) or "<p class='meta'>성적 자료가 아직 없습니다(편입 다음 거래일부터 쌓임).</p>"
 
 
@@ -178,6 +183,40 @@ def pick(secs, *keys):
     return ""
 
 
+def impact(md_text):
+    """공시 영향 칸 → 기호"""
+    rep = {"긍정": "▲ 긍정", "부정": "▼ 부정", "중립": "● 중립", "유보": "? 유보", "+": "▲ 긍정", "−": "▼ 부정", "-": "▼ 부정", "?": "? 유보"}
+    out = []
+    for ln in md_text.splitlines():
+        if ln.strip().startswith("|") and not re.match(r"^\s*\|[\s|:\-]*\|\s*$", ln):
+            cells = ln.strip().strip("|").split("|")
+            if len(cells) >= 3 and cells[2].strip() in rep:
+                cells[2] = " " + rep[cells[2].strip()] + " "
+            ln = "|" + "|".join(cells) + "|"
+        out.append(ln)
+    return "\n".join(out)
+
+
+def memo_boxes(d, k):
+    """AI별 메모의 결론·근거를 나란히(가람 보고서 비교표보다 자세히)"""
+    cols = []
+    for m, who in (("나루_분석", "나루"), ("가람_분석", "가람"), ("벼리_분석", "벼리")):
+        t = R.read(d, m)
+        if not (R.is_done(t) and R.has_content(t)) or "평일 벼리 메모 없음" in t:
+            continue
+        sx = sections(t)
+        part = [f"<b>{who}</b>"]
+        for key, lab in (("결론", "결론"), ("근거", "근거·반대")):
+            v = pick(sx, key)
+            if v:
+                lines = [x for x in v.splitlines() if x.strip()][:5]
+                part.append(f"<div class='meta'>{lab}</div>" + R.md("\n".join(lines)))
+        cols.append("<div class='box'>" + "".join(part) + "</div>")
+    if not cols:
+        return ""
+    return "<div class='sec'>AI별 메모 — 왜 그렇게 봤나</div><div class='two'>" + "".join(f"<div>{c}</div>" for c in cols) + "</div>"
+
+
 def mark_split(md_text):
     """◆ 표시를 강조"""
     return md_text.replace("◆", "<b style='color:#c62828'>◆</b>")
@@ -196,18 +235,21 @@ def build(day, trial, edition, d, summaries, dk, du):
     # ── 1쪽
     h.append(f"<div class='ptitle'>seed {k} 보고서 — {esc(R.label(day))} "
              f"{'<span class=tag>시범</span>' if trial else ''}</div>")
-    h.append(f"<div class='meta'>판본 {edition} · 자료 기준일: {dates} · 숫자·그림: GitHub 자동 · 정리: 가람 · 검증: 자동 대조 + 나루</div>")
+    dd = summaries.get("dates", {})
+    h.append(f"<div class='meta'>판본 {edition} · 숫자·그림: GitHub 자동 · 정리: 가람 · 검증: 자동 대조 + 나루</div>")
+    h.append("<div class='meta'><b>자료 기준</b>: " + (" · ".join(f"{m} {esc(v)} 마감" for m, v in dd.items()) or "요약 없음")
+             + f" (보고서 날짜 {esc(day)} 아침 전 마지막 거래일). 뉴스는 그 뒤 ~ 오늘 아침.</div>")
     h.append(cards(dk, du))
-    h.append("<div class='sec'>시장 폭 (상승 ▲ / 하락 ▼ 종목 수)</div>" + breadth(dk, "국내 주식") + breadth(du, "미국"))
-    h.append("<div class='two'><div><div class='sec'>국내 업종 — 강한 4 / 약한 4</div>" + sectors(dk)
-             + "</div><div><div class='sec'>미국 업종(대분류) — 강한 4 / 약한 4</div>" + sectors(du, 4) + "</div></div>")
     concl = pick(secs, "한 줄 결론", "결론")
     if concl:
         h.append("<div class='concl'>" + R.md(concl) + "</div>")
     elif not R.has_content(rep):
-        h.append("<div class='box'><b>가람 정리 없음</b> — 3쪽에 메모 합본으로 대신합니다.</div>")
+        h.append("<div class='box'><b>가람 정리 없음</b> — 3쪽에 메모로 대신합니다.</div>")
     if fix:
         h.append("<div class='box fix'><b>⚠ 정정 사항 — 본문보다 이것이 맞습니다</b>" + R.md("\n".join(fix)) + "</div>")
+    h.append("<div class='sec'>시장 폭 (상승 ▲ / 하락 ▼ 종목 수)</div>" + breadth(dk, "국내 주식") + breadth(du, "미국"))
+    h.append("<div class='two'><div><div class='sec'>국내 업종 — 강한 4 / 약한 4</div>" + sectors(dk)
+             + "</div><div><div class='sec'>미국 업종(대분류) — 강한 4 / 약한 4</div>" + sectors(du, 4) + "</div></div>")
     today = pick(secs, "오늘 볼 것")
     if today:
         h.append("<div class='sec'>오늘 볼 것</div>" + R.md(today))
@@ -221,7 +263,9 @@ def build(day, trial, edition, d, summaries, dk, du):
         jd = re.sub(r"(빼기)", r"<b>✕ \1</b>", jd)
         h.append("<div class='sec'>오늘 판단 (○ 편입 · 유지 · ✕ 빼기)</div>" + R.md(jd))
     h.append("<div class='two'><div>" + cand_table(dk, "자동 후보 — 국내") + "</div><div>"
-             + cand_table(du, "자동 후보 — 미국") + "</div></div>")
+             + cand_table(du, "자동 후보 — 미국", us=True) + "</div></div>"
+             + "<p class='meta'>점수(■) = 해당하는 조건 수. 국내: 외=외국인 순매수 상위30 · 기=기관 상위30 · 5일=5일 누적 순매수 상위 · "
+               "대금=거래대금 상위30 · 신고=52주 신고가 (외·기 동시면 +1, 상한가 제외). 미국: 시총 상위500·ETF 제외 중 대금 · 신고 · 상승=상승률 상위30</p>")
     h.append(flows(dk))
 
     # ── 3쪽
@@ -230,7 +274,10 @@ def build(day, trial, edition, d, summaries, dk, du):
         for title, keys in (("의견 비교 (◆ = 의견이 갈린 곳)", ("의견 비교",)), ("뉴스", ("뉴스",)), ("공시 해석", ("공시",))):
             v = pick(secs, *keys)
             if v:
+                if "공시" in title:
+                    v = impact(v)
                 h.append(f"<div class='sec'>{title}</div>" + mark_split(R.md(v)))
+        h.append(memo_boxes(d, k))
         if k == "주간":
             v = pick(secs, "로또")
             if v:
@@ -253,7 +300,11 @@ def build(day, trial, edition, d, summaries, dk, du):
     un = pick(secs, "미검증")
     if un:
         h.append("<div class='sec'>미검증</div>" + R.md(un))
-    marks = " · ".join(f"{esc(n)} {'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(v)}" for n, v in st.items())
+    def mk(n, v):
+        if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(rep):
+            return "합본 – (가람이 메모를 직접 읽어 정리 — 정상)"
+        return f"{esc(n)} {'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(v)}"
+    marks = " · ".join(mk(n, v) for n, v in st.items())
     h.append(f"<p class='meta'>작성 상태: {marks}</p>")
     h.append("<p class='meta'>원문·전문: 드라이브 seed자료/10_분석/(날짜) · 관찰 목록·장부: 11_장부</p>")
     h.append("<div class='foot'>투자 판단은 사용자가 합니다. 종목 추천이 아니라 근거와 선택지입니다. "
