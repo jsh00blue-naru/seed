@@ -110,6 +110,21 @@ def kr(out, day, prev=None):
         L += table(f"{who} 연속 순매수 (상위 30 에 연속으로 든 날, 자료 {nd}거래일)", ["연속(일)", "종목", "코드", "오늘 순매수(메리츠 단위)"],
                    [list(x) for x in multi[:15]],
                    "2일 이상만. 자료가 하루치뿐이면 비어 있음" if nd < 2 else "")
+    # 기간 순매수(5일·20일) — 메리츠 기관·외국인 기간 순매수 상위(통합 기준, 금액)
+    per = read(f"{out}/05_시장/순위/{y}/{day}_기간순매수.csv")
+    if per:
+        for n in ("5", "20"):
+            for who in ("외국인", "기관합계", "연기금"):
+                rs = [r for r in per if r.get("구분") == f"{who}·{n}일·순매수"][:10]
+                L += table(f"{who} {n}일 누적 순매수 상위 10", ["종목", "코드", "오늘 등락률%", f"{n}일 순매수대금(메리츠 단위)"],
+                           [[r.get("한글종목명"), r.get("단축종목코드"), krx.get(r.get("단축종목코드"), r.get("전일대비율")),
+                             r.get("순매수거래대금")] for r in rs])
+            f_ = {r.get("단축종목코드"): r for r in per if r.get("구분") == f"외국인·{n}일·순매수"}
+            g_ = {r.get("단축종목코드"): r for r in per if r.get("구분") == f"기관합계·{n}일·순매수"}
+            both = [c for c in f_ if c in g_]
+            L += table(f"외국인·기관 {n}일 동시 순매수 (두 상위 목록 교집합)", ["종목", "코드", "외국인", "기관"],
+                       [[f_[c].get("한글종목명"), c, f_[c].get("순매수거래대금"), g_[c].get("순매수거래대금")] for c in both[:15]])
+
     # 거래량 급증 + 최근 7일 공시
     dall = brief.disclosures(out, "KR")
     sd = []

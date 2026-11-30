@@ -32,6 +32,7 @@ COMMODITY = [("FN", c) for c in (
     "COM@GC COM@SI NYM@PL NYM@PA COM@HG LME@CDA LME@ADY LME@NAA LME@ZDY LME@ZDA LME@NDY LME@NDA LME@SDY "
     "LME@SDA LME@PDY LME@PDA NYM@CL IPE@EB SPT@DU CBT$ZC CBT$ZW CBT$ZS CBT$ZM CBT$ZL CBT$ZO NYB@KC NYB@CC "
     "NYB@SB NYB@CT CME@ES CME@NQ").split()] + [("N", "ETC@DXY00")]
+PERIOD_KIND = {"000": "외국인", "001": "기관합계", "011": "연기금"}  # 기간 순매수 API 는 코드 체계가 다름
 INVESTOR_KIND = {"0": "기관합계", "9": "증권", "3": "보험", "1": "투신", "4": "종금", "2": "은행",
                  "5": "연기금", "10": "사모펀드", "11": "기타법인"}
 
@@ -154,6 +155,11 @@ def ranking_tables(client, date, collected_at, log):
             ("7", "0", "상승률"), ("8", "0", "하락률"), ("0", "0", "상한가"), ("4", "0", "하한가"),
             ("1", "1", "연속상승"), ("3", "1", "연속하락"))])
     run("대량체결", "/market/v1/rankings/block-trade-count", [("전체", {})])
+    # 기관·외국인 기간 순매수(5일·20일, 금액) — 연속·누적 수급(2026-11-30 사용자)
+    run("기간순매수", "/market/v1/investors/rankings/period",
+        [(f"{k}·{n}일·{s}", {"mrkt_div_code": "TV", "invr_cls_code": c, "day_week_month_yr": "D", "cnt1": n,
+                             "rank_sort_cls_code": "1", "div_cls_code": sc})
+         for c, k in PERIOD_KIND.items() for n in ("5", "20") for sc, s in sides])
     return out
 
 

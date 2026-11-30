@@ -10,6 +10,10 @@ on:
       date:
         description: "데이터 날짜 YYYY-MM-DD"
         required: true
+      weekly:
+        description: "주간 요약도 (그 날짜를 주 마지막 날로)"
+        type: boolean
+        default: false
 
 jobs:
   resummary:
@@ -35,3 +39,13 @@ jobs:
           python3 -m seed.summary "$M" "$D" --out out --prev prev
           rclone copy out/09_요약 "$S/09_요약" -v 2>&1 | grep -E 'Copied|ERROR' || true
           echo "-----"; head -c 6000 out/09_요약/$M/$Y/*.md
+      - name: 주간 요약
+        if: inputs.weekly
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          tools/weekly_data.sh "${{ inputs.market }}" "${{ inputs.date }}" wk
+          python3 -m seed.weekly "${{ inputs.market }}" "${{ inputs.date }}" --data wk --out wout
+          rclone copy wout seed:seed자료 -v 2>&1 | grep -E 'Copied|ERROR' || true
+          echo "-----"; head -c 4000 wout/09_요약/*/*/주간/*.md

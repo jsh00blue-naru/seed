@@ -83,6 +83,17 @@ jobs:
           DEST="seed:seed자료"; [ "${{ steps.pick.outputs.limit }}" != "0" ] && DEST="seed:seed자료/99_시험"
           rclone copy out "$DEST" --transfers 4 --stats-one-line -v 2>&1 | grep -vE 'DEBUG' | tail -20
           rclone copy drive seed:seed자료 --stats-one-line 2>&1 | tail -2   # 안내 파일
+      - name: 주간 요약(금요일 자료일 때)
+        if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.limit == '0'
+        continue-on-error: true
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          D=$(cat TRADE_DATE); M="${{ steps.pick.outputs.market }}"
+          [ "$(date -d "$D" +%u)" = "5" ] || { echo "금요일 자료 아님 — 주간 요약 없음"; exit 0; }
+          tools/weekly_data.sh "$M" "$D" wk
+          python3 -m seed.weekly "$M" "$D" --data wk --out wout
+          rclone copy wout seed:seed자료 -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: snapshots 브랜치에 사본
         if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.limit == '0'
         run: |

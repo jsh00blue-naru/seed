@@ -40,7 +40,9 @@ def label(day):
 
 def templates(day):
     k = kind_of(day)
-    lotto = "\n- 토요일 주간 보고서: 맨 끝에 '로또: 번호 6개 / 고른 방식 한 줄'(오락용)." if k == "주간" else ""
+    lotto = ("\n- 토요일 주간 보고서: 맨 끝에 '로또: 번호 6개 / 고른 방식 한 줄'(오락용)."
+             "\n- 주간 숫자는 seed자료/09_요약/KR·US/(연도)/주간/ 의 이번 주 '_주간요약.md'(주간 등락·업종·5일 누적 순매수)를 먼저 본다."
+             if k == "주간" else "")
     t = {}
     for m in MEMOS:
         t[m] = (f"상태: 작성 전\n\n# {WHO[m]} {k} 분석 메모 — {label(day)}\n\n"
@@ -109,7 +111,7 @@ def body(text):
 
 def has_content(text):
     b = re.sub(r"^#.*$", "", body(text), flags=re.M)
-    b = re.sub(r"^- (먼저 읽을 것|다른 AI 메모|다 쓰면|토요일 주간|가람 몫은 뉴스다|숫자\(지수).*$", "", b, flags=re.M)
+    b = re.sub(r"^- (먼저 읽을 것|다른 AI 메모|다 쓰면|토요일 주간|주간 숫자는|가람 몫은 뉴스다|숫자\(지수).*$", "", b, flags=re.M)
     b = b.replace("다 쓰면 첫 줄을 '상태: 완료 HH:MM' 으로.", "")
     return len(b.strip()) > 20
 
