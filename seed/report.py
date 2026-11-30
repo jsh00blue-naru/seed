@@ -4,6 +4,7 @@
   벼리_분석 · 나루_분석 · 가람_분석   각자 메모 (서로 안 봄)
   합본                               GitHub 가 정해진 시각에 세 메모를 묶은 스냅샷
   가람_보고서                         가람이 세 메모(벼리·나루·가람_분석)를 직접 읽고 정리한 보고서
+  자동검증                            GitHub 가 가람 보고서 숫자를 원자료와 기계 대조(seed/verify.py)
   나루_검증                           나루가 보고서 숫자·근거를 대조한 검증
   발송완료                            보낸 기록(중복 발송 방지)
 각 문서 첫 줄 '상태: 작성 전' → 쓴 AI 가 '상태: 완료 HH:MM' 으로 바꾼다(완료 표식).
@@ -55,6 +56,7 @@ def templates(day):
                      "\n다 쓰면 첫 줄을 '상태: 완료 HH:MM' 으로.\n")
     t["나루_검증"] = (f"상태: 작성 전\n\n# 나루 검증 — {label(day)}\n\n"
                    "(가람_보고서의 숫자·근거를 seed자료 원자료와 대조. 틀린 수치는 '틀림: 문장 → 바른 값(근거)', 확인 못 한 것은 '미검증')\n"
+                   "(같은 폴더 '자동검증' 문서 = GitHub 가 숫자를 기계 대조한 결과. 그 목록은 다시 세지 말고, 기계가 못 보는 것 — 해석·인과·공시 내용·빠진 위험 — 에 집중)\n"
                    "\n다 쓰면 첫 줄을 '상태: 완료 HH:MM' 으로.\n")
     return t
 
@@ -84,7 +86,7 @@ def body(text):
     for i, ln in enumerate(text.strip().splitlines()):
         if i < 3 and re.match(r"\s*상태\s*[:：]", ln):
             continue
-        if re.match(r"\s*\((이 안내|가람이 '합본'|가람_보고서의 숫자)", ln):
+        if re.match(r"\s*\((이 안내|가람이 '합본'|가람_보고서의 숫자|같은 폴더 '자동검증')", ln):
             continue
         out.append(ln)
     return "\n".join(out).strip()
@@ -148,12 +150,15 @@ def build_html(day, trial, edition, d, summaries):
     h = [f"<html><head><meta charset='utf-8'><style>{CSS}</style></head><body>",
          f"<h1>seed {k} 분석 보고서 — {label(day)}</h1>",
          f"<div class='meta'>{'<span class=tag>시범</span> ' if trial else ''}판본 {edition} · 데이터: {dates} · "
-         f"작성: 벼리·나루·가람 · 정리: 가람 · 검증: 나루</div>"]
+         f"작성: 벼리·나루·가람 · 정리: 가람 · 검증: GitHub 자동 대조 + 나루</div>"]
     if has_content(rep):
         h.append(md(re.sub(r"^#\s.*\n", "", body(rep), count=1)))
     else:
         h.append("<div class='box'><b>가람 정리 없음</b> — 아래 합본(세 메모)으로 대신합니다.</div>")
         h.append(md(body(mer)) if mer.strip() else "<p>합본도 없음.</p>")
+    auto = read(d, "자동검증")
+    if auto.strip():
+        h.append(md(auto))
     h.append("<h2>나루 검증</h2>")
     h.append(md(re.sub(r"^#\s.*\n", "", body(chk), count=1)) if has_content(chk) else "<p>검증 미완료 — 위 수치는 검증되지 않았습니다.</p>")
     snip = "\n\n".join(summary_tables(s) for s in summaries.get("md", []) if s)
@@ -175,6 +180,11 @@ def first_line_conclusion(d):
     m = re.search(r"한 줄 결론[^\n]*\n+([^\n#]+)", t)
     # 가람 문서는 "  - \\- 문장" 처럼 글머리표가 겹쳐 내려옴 → 앞의 *, -, \\, 공백을 걷어 냄
     return re.sub(r"^[\s*\\\-•·]+", "", m.group(1)).strip() if m else ""
+
+
+def auto_line(d):
+    m = re.search(r"틀림\s*(\d+)", read(d, "자동검증"))
+    return f"자동 숫자 검증: 틀림 {m.group(1)}건 (자세한 것은 PDF)\n\n" if m else ""
 
 
 def send_mail(pdf, subject, text):
@@ -245,6 +255,7 @@ def main(argv=None):
     concl = first_line_conclusion(d)
     subj = f"[seed] {label(a.date)} {k} 분석 보고서" + (" (시범)" if a.trial else "") + (" (샘플)" if a.mode == "sample" else "")
     text = (f"{label(a.date)} {k} 분석 보고서입니다(PDF 첨부).\n\n" + (f"한 줄 결론: {concl}\n\n" if concl else "")
+            + auto_line(d)
             + "작성 상태:\n" + "\n".join(f"- {n}: {v}" for n, v in st.items())
             + "\n\n원문: 구글 드라이브 seed자료/10_분석/" + a.date[:4] + "/" + a.date + "/\n"
             "투자 판단은 사용자가 합니다. 종목 추천이 아닙니다.\n")

@@ -1,0 +1,116 @@
+"""놓친 일 챙기기 — GitHub 예약(schedule)이 늦거나 빠져도 그날 할 일이 되게 한다.
+
+guard.yml 이 하루 여러 번 이 판단을 돌리고, 빠진 일만 workflow_dispatch(손 실행과 같은 방식, 잘 안 빠짐)로 다시 건다.
+이미 한 일·하는 중인 일은 다시 걸지 않는다. 같은 일이 그날 두 번 '실패'면 더 걸지 않는다(메일로 이미 알림).
+
+입력(워크플로가 드라이브·GitHub 에서 받아 둠)
+  --journal   드라이브 00_안내/수집일지.csv
+  --today     오늘 보고서 폴더 파일 목록(rclone lsf 결과, 줄마다 하나)
+  --tomorrow  내일 보고서 폴더 파일 목록
+  --active    지금 대기·실행 중인 워크플로 파일 이름들(쉼표)
+출력: 표준출력에 한 줄씩 "워크플로 키=값 ..." (워크플로가 gh workflow run 으로 실행)
+실행: python3 tools/guard.py --journal j.csv --today t.txt --tomorrow n.txt --active daily.yml,report.yml [--now 2026-11-30T21:50]
+"""
+import argparse
+import csv
+import os
+from datetime import datetime, timedelta, timezone
+
+KST = timezone(timedelta(hours=9))
+DONE = ("정상", "휴장", "경고", "진행중", "완료")
+
+
+def kind_of(d):
+    wd = d.weekday()
+    return None if wd == 6 else ("주간" if wd == 5 else "매일")
+
+
+def hm(t):
+    return t.hour * 60 + t.minute
+
+
+def journal_rows(path):
+    if not path or not os.path.exists(path) or not os.path.getsize(path):
+        return []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def attempts(rows, job, market, day):
+    """그날(한국 날짜) 그 작업 기록 → (끝난 적 있나, 실패 횟수)"""
+    rs = [r for r in rows if r.get("작업") == job and r.get("시장", "") == market and (r.get("시각") or "")[:10] == day]
+    return any((r.get("결과") or "").startswith(DONE) for r in rs), sum((r.get("결과") or "").startswith("실패") for r in rs)
+
+
+def lines(path):
+    if not path or not os.path.exists(path):
+        return []
+    return [x.strip() for x in open(path, encoding="utf-8") if x.strip()]
+
+
+def decide(now, rows, today_files, tomorrow_files, active):
+    """할 일 목록 [(워크플로, {입력})]"""
+    out = []
+    d = now.date()
+    day = d.isoformat()
+    t = hm(now)
+    wd = d.weekday()  # 0=월
+
+    # 1) 국내 매일 수집: 평일 21:25 이후 ~ 23:59 (자정 넘으면 daily.py 가 날짜를 다음 날로 봐서 휴장 처리하므로 그 전에만)
+    if wd <= 4 and t >= 21 * 60 + 25 and "daily.yml" not in active:
+        done, fails = attempts(rows, "매일", "KR", day)
+        if not done and fails < 2:
+            out.append(("daily.yml", {"market": "KR", "limit": "0"}))
+
+    # 2) 미국 매일 수집: 화~토(뉴욕 월~금 장 다음 날) 06:45 ~ 13:30 (뉴욕 날짜가 바뀌기 전)
+    if 1 <= wd <= 5 and 6 * 60 + 45 <= t <= 13 * 60 + 30 and "daily.yml" not in active:
+        done, fails = attempts(rows, "매일", "US", day)
+        if not done and fails < 2:
+            out.append(("daily.yml", {"market": "US", "limit": "0"}))
+
+    kr_pending = any(w == "daily.yml" and i.get("market") == "KR" for w, i in out)
+    rep_busy = "report.yml" in active
+
+    # 3) 내일 보고서 준비: 23:30 이후, 내일이 보고서 날이고 내일 폴더가 비었으면.
+    #    평일 밤이면 국내 수집이 끝난 뒤에만(안 그러면 새 요약이 없다고 휴장 처리됨)
+    tm = d + timedelta(days=1)
+    if t >= 23 * 60 + 30 and kind_of(tm) and not tomorrow_files and not rep_busy:
+        kr_ok = wd > 4 or (attempts(rows, "매일", "KR", day)[0] and "daily.yml" not in active and not kr_pending)
+        if kr_ok:
+            out.append(("report.yml", {"mode": "prep", "date": tm.isoformat()}))
+
+    # 4) 오늘 보고서: 새벽까지 준비가 안 됐으면 준비, 합본·발송이 시각을 넘겨 안 됐으면 다시
+    k = kind_of(d)
+    if k and not rep_busy:
+        merge_at, send_at = (8 * 60 + 6, 8 * 60 + 59) if k == "주간" else (7 * 60 + 36, 8 * 60 + 24)
+        if not today_files and t < 7 * 60:
+            out.append(("report.yml", {"mode": "prep", "date": day}))
+        elif today_files and t < 12 * 60:
+            names = " ".join(today_files)
+            if t >= merge_at + 10 and "합본" not in names and "발송완료" not in names:
+                out.append(("report.yml", {"mode": "merge", "date": day}))
+            if t >= send_at + 15 and "발송완료" not in names:
+                out.append(("report.yml", {"mode": "send", "date": day}))
+    return out
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--journal")
+    ap.add_argument("--today")
+    ap.add_argument("--tomorrow")
+    ap.add_argument("--active", default="")
+    ap.add_argument("--now", default="")
+    a = ap.parse_args(argv)
+    now = datetime.fromisoformat(a.now).replace(tzinfo=KST) if a.now else datetime.now(KST)
+    active = {x.strip() for x in a.active.split(",") if x.strip()}
+    todo = decide(now, journal_rows(a.journal), lines(a.today), lines(a.tomorrow), active)
+    for wf, inp in todo:
+        print(wf + " " + " ".join(f"{k}={v}" for k, v in inp.items()))
+    if not todo:
+        print("# 놓친 일 없음", file=__import__("sys").stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

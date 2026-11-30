@@ -1,0 +1,65 @@
+name: guard
+# 놓친 일 챙기기. GitHub 예약은 늦거나 빠질 때가 있어서, 하루 여러 번 '그날 할 일이 됐나'를 보고
+# 빠진 것만 손 실행 방식(workflow_dispatch)으로 다시 건다. 판단은 tools/guard.py.
+# 한국 시각: 21:47 22:41 23:43 (국내 수집·내일 준비) / 00:47 (준비 예비) / 06:53 07:47 (미국 수집·오늘 준비) / 08:43 09:27 (합본·발송)
+on:
+  schedule:
+    - cron: "47 12 * * *"
+    - cron: "41 13 * * *"
+    - cron: "43 14 * * *"
+    - cron: "47 15 * * *"
+    - cron: "53 21 * * *"
+    - cron: "47 22 * * *"
+    - cron: "43 23 * * *"
+    - cron: "27 0 * * *"
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "판단만 보고 실행은 안 함"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: guard
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 상태 모으기
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tools/rclone_setup.sh
+          D=$(TZ=Asia/Seoul date +%F); N=$(TZ=Asia/Seoul date -d tomorrow +%F)
+          rclone copyto "seed:seed자료/00_안내/수집일지.csv" j.csv 2>/dev/null || : > j.csv
+          rclone lsf "seed:seed자료/10_분석/${D:0:4}/$D" 2>/dev/null > today.txt || : > today.txt
+          rclone lsf "seed:seed자료/10_분석/${N:0:4}/$N" 2>/dev/null > tomorrow.txt || : > tomorrow.txt
+          A=""
+          for s in queued in_progress waiting pending; do
+            A="$A,$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?status=$s&per_page=50" --jq '[.workflow_runs[].path | split("/") | last] | join(",")')"
+          done
+          echo "active=$A" | tee active.txt
+          echo "오늘 폴더: $(tr '\n' ' ' < today.txt)"; echo "내일 폴더: $(tr '\n' ' ' < tomorrow.txt)"
+      - name: 판단·실행
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          A=$(sed 's/^active=//' active.txt)
+          python3 tools/guard.py --journal j.csv --today today.txt --tomorrow tomorrow.txt --active "$A" | tee todo.txt
+          [ -s todo.txt ] || { echo "놓친 일 없음"; exit 0; }
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry }}" = "true" ]; then echo "(판단만 — 실행 안 함)"; exit 0; fi
+          while read -r wf rest; do
+            args=""; for kv in $rest; do args="$args -f $kv"; done
+            echo "다시 걸기: $wf $args"
+            gh workflow run "$wf" -R "$GITHUB_REPOSITORY" --ref main $args
+            sleep 20   # 같은 그룹 대기 실행이 2개 생겨 앞의 것이 취소되지 않게, 앞 실행이 잡힌 뒤 다음
+          done < todo.txt

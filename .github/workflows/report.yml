@@ -8,13 +8,15 @@ on:
   schedule:
     - cron: "11 14 * * 0-5"   # 준비(전날 밤 23:11, 다음 날 보고서)
     - cron: "36 22 * * 0-4"   # 평일 합본
+    - cron: "52 22 * * 0-4"   # 평일 자동 숫자 검증(07:52, 나루 검증 08:05 전에)
     - cron: "24 23 * * 0-4"   # 평일 발송
     - cron: "6 23 * * 5"      # 토 합본
+    - cron: "22 23 * * 5"     # 토 자동 숫자 검증(08:22, 나루 검증 08:30 전에)
     - cron: "59 23 * * 5"     # 토 발송
   workflow_dispatch:
     inputs:
       mode:
-        description: "prep / merge / send / sample(시험 메일) / undo(보내지 않은 날짜 폴더 지우기, 사용자 승인 때만)"
+        description: "prep / merge / verify(자동 숫자 검증) / send / sample(시험 메일) / undo(보내지 않은 날짜 폴더 지우기, 사용자 승인 때만)"
         required: true
         default: send
       date:
@@ -42,6 +44,7 @@ jobs:
           case "$S" in
             "11 14 * * 0-5") M=prep ;;
             "36 22 * * 0-4"|"6 23 * * 5") M=merge ;;
+            "52 22 * * 0-4"|"22 23 * * 5") M=verify ;;
             "24 23 * * 0-4"|"59 23 * * 5") M=send ;;
             *) M="${{ inputs.mode }}" ;;
           esac
@@ -90,6 +93,18 @@ jobs:
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt
           python3 -m seed.report merge --dir work --date "${{ steps.pick.outputs.date }}"
           rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
+      - name: 자동 숫자 검증 — 가람 보고서를 원자료와 대조해 '자동검증' 문서로
+        if: steps.pick.outputs.mode == 'verify' || steps.pick.outputs.mode == 'send'
+        run: |
+          mkdir -p work
+          rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt --include "가람_보고서*" || true
+          if [ ! -s work/가람_보고서.txt ]; then echo "가람 보고서 없음 — 건너뜀"; exit 0; fi
+          tools/verify_data.sh vdata
+          python3 -m seed.verify --report work/가람_보고서.txt --data vdata --out work/자동검증.md
+          # 드라이브 문서는 한 번만 만든다(구글 문서 덮어쓰기는 중복이 생길 수 있음). PDF 는 발송 때 새로 대조한 결과를 쓴다.
+          if rclone lsf "${{ steps.pick.outputs.dir }}" 2>/dev/null | grep -q '^자동검증'; then echo "자동검증 문서 이미 있음"; exit 0; fi
+          mkdir -p vnew && cp work/자동검증.md vnew/자동검증.txt
+          rclone copy vnew "${{ steps.pick.outputs.dir }}" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: 발송 — PDF 만들어 지메일로
         if: steps.pick.outputs.mode == 'send'
         env:
@@ -99,7 +114,7 @@ jobs:
           sudo apt-get install -y -qq fonts-noto-cjk >/dev/null 2>&1 || true
           pip install -q weasyprint markdown
           D="${{ steps.pick.outputs.date }}"
-          rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt || true
+          rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt --exclude "자동검증*" || true
           if [ -f work/발송완료.txt ]; then
             echo "이미 보냄"
             printf '{"시각":"'"$(TZ=Asia/Seoul date '+%F %T')"'","작업":"보고서발송","거래일":"%s","결과":"이미 보냄","내용":"중복 발송 안 함"}' "$D" > SUMMARY.json
