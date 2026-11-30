@@ -146,6 +146,7 @@ def check(text, D):
         end = hits[i + 1].start() if i + 1 < len(hits) else len(t)
         win = t[m.end():min(end, m.end() + 70)].split("\n")[0]
         win = re.sub(r"^\(\s*[0-9A-Z]{6}\s*\)", "", win)  # 이름(종목코드) — 코드 괄호는 빼고 뒤를 읽음
+        win = re.sub(r"\|\s*[0-9A-Z]{6}\s*(?=\|)", "|", win)  # 표의 코드 칸
         if m.start() > 0 and t[m.start() - 1] == "(":
             win = win.split(")")[0]            # 'SKHY(SK하이닉스 ADS)' 같은 괄호 속 별칭
         elif win.startswith("("):

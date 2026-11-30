@@ -64,6 +64,18 @@ def sign(x):
     return t if float(t.replace(",", "")) == 0 else "+" + t
 
 
+DASH = {}   # PDF 그림용 숫자(요약과 같은 이름의 .json 으로 저장)
+
+
+def sec_pairs(items):
+    out = []
+    for t in items:
+        m = re.match(r"(.*)\s([+\-]?[\d.]+)%$", t)
+        if m:
+            out.append([m.group(1), float(m.group(2))])
+    return out
+
+
 def kr(out, day, prev=None):
     y = day[:4]
     st = [r for r in read(f"{out}/01_그날상태/KR/{y}/{day}_국내_상태.csv")]
@@ -175,6 +187,39 @@ def kr(out, day, prev=None):
                [[r.get("회사명"), r.get("종목코드"), r.get("보고서명"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
                "보고서명에 실적·증자·자사주·최대주주·합병·분할·공급계약·전환사채 등이 들어간 공시")
 
+    # 자동 후보 10 — 규칙 점수(AI 가 관찰 목록에 넣을지 고를 때 먼저 보는 목록)
+    f30 = {r.get("단축종목코드") for r in fr[:30]}
+    g30 = {r.get("단축종목코드") for r in og[:30]}
+    v30 = {r.get("종목코드") for r in sorted(stocks, key=lambda r: -num(r.get("누적거래대금")))[:30]}
+    hset = {r.get("종목코드") for r in hi}
+    per5 = {r.get("단축종목코드") for r in per if r.get("구분") in ("외국인·5일·순매수", "기관합계·5일·순매수")} if per else set()
+    cand = []
+    for r in liquid:
+        c, tags = r.get("종목코드"), []
+        if c in f30:
+            tags.append("외")
+        if c in g30:
+            tags.append("기")
+        if c in per5:
+            tags.append("5일")
+        if c in v30:
+            tags.append("대금")
+        if c in hset:
+            tags.append("신고")
+        if r.get("종류") == "ST" and tags and num(r.get("전일대비율")) < 29:
+            sc = len(tags) + (1 if "외" in tags and "기" in tags else 0)
+            cand.append((sc, num(r.get("누적거래대금")), r, tags))
+    cand.sort(key=lambda x: (-x[0], -x[1]))
+    L += table("자동 후보 10 (규칙 점수 — AI 가 관찰 목록에 넣을 종목을 고를 때 먼저 보는 목록)",
+               ["종목", "코드", "등락률%", "점수", "이유"],
+               [[x[2].get("종목명"), x[2].get("종목코드"), x[2].get("전일대비율"), x[0], " ".join(x[3])] for x in cand[:10]],
+               "이유: 외=외국인 순매수 상위30, 기=기관 상위30, 5일=5일 누적 순매수 상위, 대금=거래대금 상위30, 신고=52주 신고가. 상한가(+29%↑)는 뺌")
+    DASH.update({"market": "KR", "day": day,
+                 "cand": [[x[2].get("종목명"), x[2].get("종목코드"), num(x[2].get("전일대비율")), x[0], " ".join(x[3])] for x in cand[:10]],
+                 "flows": {k: [[r.get("한글종목명"), num(r.get(col))] for r in rs[:6]] for k, rs, col in
+                           (("외국인 순매수", fr, "외국인순매수거래대금"), ("외국인 순매도", fs, "외국인순매수거래대금"),
+                            ("기관 순매수", og, "기관순매수거래대금"), ("기관 순매도", gs, "기관순매수거래대금"))}})
+
     # 한눈에(맨 위)
     def pct(code):
         r = next((x for x in idx if x.get("지수코드") == code), None)
@@ -189,6 +234,13 @@ def kr(out, day, prev=None):
              + f" = {share:.1f}%",
              f"- 수급 1위: 외국인 {fr[0].get('한글종목명') if fr else '-'} · 기관 {og[0].get('한글종목명') if og else '-'}",
              f"- 업종: 강한 {', '.join(sec[:3]) or '-'} / 약한 {', '.join(sec[::-1][:3]) or '-'}", ""]
+    cards = []
+    for code in ("KGG01P", "QGG01P"):
+        r = next((x for x in idx if x.get("지수코드") == code), None)
+        if r:
+            cards.append([r.get("한글종목명"), num(r.get("현재지수")), num(r.get("전일대비율"))])
+    DASH.update({"cards": cards, "breadth": [up, dn, len(hi), len(lo)], "sectors": sec_pairs(sec),
+                 "share": [[r.get("종목명"), num(r.get("누적거래대금")) / 1e8] for r in top2] + [["합계", tv]]})
     return L[:5] + [""] + head5 + L[5:]
 
 
@@ -328,6 +380,31 @@ def us(out, day, prev=None):
                [[r.get("회사명"), r.get("티커"), r.get("서식"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
                "8-K 수시·10-K 연간·10-Q 분기·S-1 상장·13D/13G 대량보유·DEF 14A 주총 등")
 
+    # 자동 후보 10 (미국: 시총 상위 500 중 규칙 점수)
+    v30 = {r.get("종목코드") for r in sorted(st, key=lambda r: -r["_val"])[:30]}
+    hset = {r.get("종목코드") for r in hi}
+    bigs = [r for r in st if r.get("종목코드") in big and (r.get("ETF여부") or "N") != "Y"]
+    u30 = {r.get("종목코드") for r in sorted(bigs, key=lambda r: -num(r.get("전일대비율")))[:30]}
+    ucand = []
+    for r in bigs:
+        c, tags = r.get("종목코드"), []
+        if c in v30:
+            tags.append("대금")
+        if c in hset:
+            tags.append("신고")
+        if c in u30:
+            tags.append("상승")
+        if tags:
+            ucand.append((len(tags), r["_val"], r, tags))
+    ucand.sort(key=lambda x: (-x[0], -x[1]))
+    L += table("자동 후보 10 (시총 상위 500·ETF 제외, 규칙 점수)", ["종목", "티커", "등락률%", "점수", "이유", "업종"],
+               [[(x[2].get("종목명") or "")[:28], x[2].get("종목코드"), x[2].get("전일대비율"), x[0], " ".join(x[3]),
+                 x[2].get("업종대분류명", "")] for x in ucand[:10]],
+               "이유: 대금=거래대금 상위30, 신고=52주 신고가, 상승=시총 상위500 중 상승률 상위30")
+    DASH.update({"market": "US", "day": day,
+                 "cand": [[(x[2].get("종목명") or "")[:28], x[2].get("종목코드"), num(x[2].get("전일대비율")), x[0], " ".join(x[3])]
+                          for x in ucand[:10]]})
+
     def ix(name):
         r = next((x for x in idx if x.get("한글종목명") == name), None)
         return f"{name} {num(r.get('현재지수')):,.2f}({num(r.get('전일대비율')):+.2f}%)" if r else ""
@@ -352,6 +429,15 @@ def us(out, day, prev=None):
              f"- 매크로: {mac or '-'}",
              "- 업종(대분류): 강한 " + ", ".join(f"{x[0]} {x[5]:+.2f}%" for x in sec[:2]) + " / 약한 "
              + ", ".join(f"{x[0]} {x[5]:+.2f}%" for x in sec[::-1][:2]), ""]
+    cards = []
+    for nm in ("나스닥 종합", "S&P 500", "필라델피아 반도체", "다우 산업"):
+        r = next((x for x in idx if x.get("한글종목명") == nm), None)
+        if r:
+            cards.append([nm, num(r.get("현재지수")), num(r.get("전일대비율"))])
+    macro = [[n, num(r.get("현재가")), num(r.get("전일대비율"))] for n, r in
+             (("원/달러", usd), ("달러인덱스", dxy), ("WTI", wti), ("금", gold)) if r]
+    DASH.update({"cards": cards, "macro": macro, "breadth": [up, dn, len(hi), len(lo)],
+                 "sectors": [[x[0], x[5]] for x in sec]})
     return L[:5] + [""] + head5 + L[5:]
 
 
@@ -361,6 +447,7 @@ def main(argv=None):
     ap.add_argument("day")
     ap.add_argument("--out", default="out")
     ap.add_argument("--ledger", default="", help="주목 종목 장부 csv(seed/ledger.py)")
+    ap.add_argument("--watch", default="", help="관찰목록 csv(seed/watch.py)")
     ap.add_argument("--prev", default="", help="이전 순위 파일·직전 가람_보고서.txt 가 든 폴더(tools/summary_prev.sh)")
     a = ap.parse_args(argv)
     pv = a.prev or None
@@ -380,11 +467,41 @@ def main(argv=None):
     if not lines:
         print("요약: 상태 파일 없음 — 건너뜀")
         return 0
+    if a.watch and os.path.exists(a.watch):
+        from seed import watch
+        wr = [r for r in watch.read(a.watch) if r.get("시장") == a.market]
+        live = [r for r in wr if r["상태"] == "관찰"]
+        gone = [r for r in wr if r["상태"] == "편출" and r["편출일"] == a.day]
+        new_ = [r for r in live if r["편입보고서"] and r["경과일"] in ("0", "1")]
+        sect = table(f"관찰 목록 ({'국내' if a.market == 'KR' else '미국'}) — {len(live)}종목 · 오늘 편입 {len(new_)} · 편출 {len(gone)}",
+                     ["상태", "종목", "코드", "편입", "편입 뒤%", "지수대비%", "최고%", "최저%", "경과(일)", "고른AI", "최근판단"],
+                     [[watch.status_mark(r), r["종목명"], r["종목코드"], r["편입보고서"], r["수익률%"] or "0", r["지수대비%"] or "-",
+                       r["최고%"], r["최저%"], r["경과일"], r["고른AI"], r["최근판단"]] for r in live + gone],
+                     "편출 규칙: 손절 −10% · 목표 +20% · 20거래일 · AI 둘 이상 '빼기' · 두 시장 합 15종목 넘으면 수익률 낮은 것부터. 모의 관리(주문 없음)")
+        at = next((i for i, ln in enumerate(lines) if ln.startswith("## ") and i > 6 and not ln.startswith("## 한눈에")), len(lines))
+        lines = lines[:at] + sect + lines[at:]
+        DASH["watch"] = [{"상태": watch.status_mark(r), "종목": r["종목명"], "코드": r["종목코드"], "편입": r["편입보고서"],
+                          "수익률": num(r["수익률%"]) if r["수익률%"] else 0.0, "지수대비": num(r["지수대비%"]) if r["지수대비%"] else None,
+                          "경과": r["경과일"], "AI": r["고른AI"], "판단": r["최근판단"], "사유": r["편출사유"],
+                          "흐름": [x for x in r["흐름"].split(";") if x]} for r in live + gone]
+    if a.ledger and os.path.exists(a.ledger):
+        from seed import ledger as lg
+        rows = [r for r in lg.read(a.ledger) if r["시장"] == a.market]
+        sc = {}
+        for name in ("전체",) + lg.AIS:
+            g = rows if name == "전체" else [r for r in rows if name in r["고른AI"]]
+            for h in lg.H:
+                x = [num(r[f"{h}일_지수대비%"]) for r in g if r[f"{h}일_지수대비%"] not in ("", None)]
+                sc.setdefault(name, {})[str(h)] = [sum(x) / len(x), len(x)] if x else None
+        DASH["score"] = sc
     kn = "국내" if a.market == "KR" else "미국"
     p = f"{a.out}/09_요약/{a.market}/{a.day[:4]}/{a.day}_{kn}_요약.md"
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
+    import json
+    with open(p[:-3] + ".json", "w", encoding="utf-8") as f:
+        json.dump(DASH, f, ensure_ascii=False)
     print(f"요약: {p}")
     return 0
 

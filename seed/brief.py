@@ -70,7 +70,8 @@ def disclosures(out, market="KR"):
 # ---------- 어제 주목 종목 ----------
 def section7(text):
     t = text.replace("\\", "").replace("*", "")
-    m = re.search(r"7\.\s*주목 종목(.*?)(?:\n\s*#*\s*8\.|\Z)", t, re.S)
+    m = re.search(r"관찰 목록 판단(.*?)(?:\n\s*#+\s|\Z)", t, re.S) or \
+        re.search(r"7\.\s*주목 종목(.*?)(?:\n\s*#*\s*8\.|\Z)", t, re.S)
     return m.group(1) if m else ""
 
 

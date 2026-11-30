@@ -117,7 +117,8 @@ def update(led, market, day, out, prev, dates, base_root):
             if market == "KR":
                 bstate = [r for r in bstate if r.get("종류") in ("ST", "EF", "EN")]
             by = {r.get("종목코드"): r for r in bstate}
-            for code, name, who in parse_picks(text, market, bstate):
+            from seed.watch import picks_from_report
+            for code, name, who in [(c, n, w) for c, n, j, w, _ in picks_from_report(text, market, bstate) if j == "편입"]:
                 s = by.get(code)
                 r = {c: "" for c in COLS}
                 r.update({"보고서날짜": rday, "시장": market, "종목코드": code, "종목명": name, "고른AI": who,
