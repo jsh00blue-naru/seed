@@ -68,7 +68,12 @@ jobs:
       - name: 요약(09_요약)
         if: hashFiles('TRADE_DATE') != ''
         continue-on-error: true
-        run: python3 -m seed.summary "${{ steps.pick.outputs.market }}" "$(cat TRADE_DATE)" --out out
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          tools/summary_prev.sh prev || true
+          python3 -m seed.summary "${{ steps.pick.outputs.market }}" "$(cat TRADE_DATE)" --out out --prev prev
       - name: 드라이브에 올리기
         if: hashFiles('TRADE_DATE') != ''
         env:

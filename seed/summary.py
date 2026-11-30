@@ -5,9 +5,12 @@
 실행: python3 -m seed.summary KR|US 날짜(YYYY-MM-DD) [--out out]
 """
 import argparse
+import re
 import csv
 import os
 import sys
+
+from seed import brief
 
 KEY_DISC = ("영업(잠정)실적", "실적", "유상증자", "무상증자", "자기주식", "자사주", "최대주주", "합병", "분할", "단일판매",
             "공급계약", "감자", "전환사채", "신주인수권", "교환사채", "영업정지", "상장폐지", "관리종목", "소송", "타법인주식")
@@ -47,7 +50,7 @@ def table(title, head, rows, note=""):
     return out + [""]
 
 
-def kr(out, day):
+def kr(out, day, prev=None):
     y = day[:4]
     st = [r for r in read(f"{out}/01_그날상태/KR/{y}/{day}_국내_상태.csv")]
     if not st:
@@ -100,13 +103,50 @@ def kr(out, day):
                [[r.get("한글종목명"), r.get("단축종목코드"), krx.get(r.get("단축종목코드"), r.get("전일대비율")),
                  r.get("기관순매수거래대금")] for r in og[:15]], note)
 
+    # 연속 순매수(이전 순위 파일은 prev 에)
+    for who in ("외국인", "기관"):
+        res, nd = brief.streaks([out] + ([prev] if prev else []), day, who)
+        multi = [x for x in res if x[0] >= 2]
+        L += table(f"{who} 연속 순매수 (상위 30 에 연속으로 든 날, 자료 {nd}거래일)", ["연속(일)", "종목", "코드", "오늘 순매수(메리츠 단위)"],
+                   [list(x) for x in multi[:15]],
+                   "2일 이상만. 자료가 하루치뿐이면 비어 있음" if nd < 2 else "")
+    # 거래량 급증 + 최근 7일 공시
+    dall = brief.disclosures(out, "KR")
+    sd = []
+    for r in surge[:40]:
+        ds = [x for x in dall if x.get("종목코드") == r.get("종목코드")]
+        if ds:
+            sd.append(row(r)[:4] + [fmt(num(r.get("누적거래량")) / num(r.get("전일거래량")), 1),
+                                    "; ".join(sorted({re.sub(r"\s+", " ", x.get("보고서명", "")).strip()[:30] for x in ds}))[:90]])
+    L += table("거래량 급증 + 최근 7일 공시 (급증 상위 40 중)", ["종목", "코드", "종가", "등락률%", "배수", "공시"], sd[:15])
+    # 어제 주목 종목 성적표
+    rep, rday = brief.last_report(prev)
+    pk = brief.picked_kr(rep, st)
+    L += table(f"직전 보고서({rday or '?'}) 주목 종목 — 이번 거래일", head, [row(r) for r in pk],
+               "가람 보고서 7절에 나온 국내 종목" if rep else "직전 보고서 없음")
+
     disc = read(f"{out}/07_공시/KR/{y}/{day}_공시.csv")
     listed = [r for r in disc if r.get("종목코드")]
     key = [r for r in listed if any(k in r.get("보고서명", "") for k in KEY_DISC)]
     L += table(f"주요 공시 (상장사 {len(listed):,}건 중 {len(key):,}건, 최대 40)", ["회사", "코드", "보고서", "링크"],
                [[r.get("회사명"), r.get("종목코드"), r.get("보고서명"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
                "보고서명에 실적·증자·자사주·최대주주·합병·분할·공급계약·전환사채 등이 들어간 공시")
-    return L
+
+    # 한눈에(맨 위)
+    def pct(code):
+        r = next((x for x in idx if x.get("지수코드") == code), None)
+        return f"{r.get('한글종목명')} {num(r.get('현재지수')):,.2f}({num(r.get('전일대비율')):+.2f}%)" if r else ""
+    top2 = sorted(stocks, key=lambda r: -num(r.get("누적거래대금")))[:2]
+    share = sum(num(r.get("누적거래대금")) for r in top2) / 1e8 / tv * 100 if tv else 0
+    sec = kr_sector_rank(out, day, stocks, idx)
+    head5 = ["## 한눈에 (자동)", "",
+             f"- 지수: {pct('KGG01P')} · {pct('QGG01P')}",
+             f"- 시장 폭: 주식 상승 {up:,} / 하락 {dn:,} · 52주 신고가 {len(hi)} / 신저가 {len(lo)}",
+             f"- 거래 쏠림: 거래대금 {tv:,.0f}억 중 " + " + ".join(f"{r.get('종목명')}({num(r.get('누적거래대금')) / 1e8:,.0f}억)" for r in top2)
+             + f" = {share:.1f}%",
+             f"- 수급 1위: 외국인 {fr[0].get('한글종목명') if fr else '-'} · 기관 {og[0].get('한글종목명') if og else '-'}",
+             f"- 업종: 강한 {', '.join(sec[:3]) or '-'} / 약한 {', '.join(sec[::-1][:3]) or '-'}", ""]
+    return L[:5] + [""] + head5 + L[5:]
 
 
 def group_rows(groups, val, chg, cap, name):
@@ -154,6 +194,14 @@ def kr_sectors(out, day, stocks, idx):
                  "시총가중% = 묶인 주식들의 시총 가중 평균. 지수 이름을 못 찾은 코드는 기타(코드)")
 
 
+def kr_sector_rank(out, day, stocks, idx):
+    """업종 이름을 시총가중 등락률 순으로(한눈에용)"""
+    tb = kr_sectors(out, day, stocks, idx)
+    names = [ln.split("|")[1].strip() for ln in tb if ln.startswith("| ") and not ln.startswith("| 업종 ")]
+    pcts = [ln.split("|")[3].strip() for ln in tb if ln.startswith("| ") and not ln.startswith("| 업종 ")]
+    return [f"{n} {p}%" for n, p in zip(names, pcts)]
+
+
 def us_sectors(st):
     """미국 업종별 흐름 — 메리츠 업종 대분류 전체 + 중분류 강한·약한 10"""
     val, chg, cap = (lambda r: r["_val"]), (lambda r: num(r.get("전일대비율"))), (lambda r: r["_cap"])
@@ -180,7 +228,7 @@ def us_sectors(st):
     return L
 
 
-def us(out, day):
+def us(out, day, prev=None):
     y = day[:4]
     st = read(f"{out}/01_그날상태/US/{y}/{day}_미국_상태.csv")
     if not st:
@@ -225,13 +273,43 @@ def us(out, day):
     L += table("시가총액 상위 20", head, [row(r) for r in sorted(st, key=lambda r: -r["_cap"])[:20]])
     L += us_sectors(st)
 
+    rep, rday = brief.last_report(prev)
+    pk = brief.picked_us(rep, st)
+    L += table(f"직전 보고서({rday or '?'}) 주목 종목 — 이번 거래일", head, [row(r) for r in pk],
+               "가람 보고서 7절에 나온 미국 티커" if rep else "직전 보고서 없음")
+
     big = {r.get("종목코드") for r in sorted(st, key=lambda r: -r["_cap"])[:500]}
     disc = read(f"{out}/07_공시/US/{y}/{day}_공시.csv")
     key = [r for r in disc if r.get("서식") in US_FORMS and any(t in big for t in r.get("티커", "").split("/"))]
     L += table(f"큰 회사(시총 상위 500) 주요 공시 {len(key)}건 (최대 40)", ["회사", "티커", "서식", "링크"],
                [[r.get("회사명"), r.get("티커"), r.get("서식"), f"[원문]({r.get('공시링크')})"] for r in key[:40]],
                "8-K 수시·10-K 연간·10-Q 분기·S-1 상장·13D/13G 대량보유·DEF 14A 주총 등")
-    return L
+
+    def ix(name):
+        r = next((x for x in idx if x.get("한글종목명") == name), None)
+        return f"{name} {num(r.get('현재지수')):,.2f}({num(r.get('전일대비율')):+.2f}%)" if r else ""
+    usd = next((r for r in fx if (r.get("종목코드") or r.get("코드") or "").startswith("USDKRW")), None)
+    dxy = next((r for r in cm if "DXY" in (r.get("종목코드") or r.get("코드") or "")), None)
+    wti = next((r for r in cm if (r.get("종목명") or "").startswith("WTI")), None)
+    gold = next((r for r in cm if (r.get("종목명") or "").startswith("금 ")), None)
+    mac = " · ".join(f"{n} {r.get('현재가')}({num(r.get('전일대비율')):+.2f}%)" for n, r in
+                     (("원/달러", usd), ("달러인덱스", dxy), ("WTI", wti), ("금", gold)) if r)
+    grp = {}
+    for r in st:
+        b = r.get("업종대분류명") or "미분류"
+        if b not in ("미분류", "기타"):
+            grp.setdefault(b, []).append(r)
+    sec = sorted(group_rows(grp, lambda r: r["_val"], lambda r: num(r.get("전일대비율")), lambda r: r["_cap"],
+                            lambda r: r.get("종목코드")), key=lambda x: -x[5])
+    tops = sorted(st, key=lambda r: -r["_val"])[:3]
+    head5 = ["## 한눈에 (자동)", "",
+             f"- 지수: {' · '.join(x for x in (ix('나스닥 종합'), ix('S&P 500'), ix('필라델피아 반도체')) if x)}",
+             f"- 시장 폭: 상승 {up:,} / 하락 {dn:,} · 52주 신고가 {len(hi)} / 신저가 {len(lo)}",
+             "- 거래대금 상위: " + ", ".join(f"{r.get('종목코드')} {num(r.get('전일대비율')):+.2f}%" for r in tops),
+             f"- 매크로: {mac or '-'}",
+             "- 업종(대분류): 강한 " + ", ".join(f"{x[0]} {x[5]:+.2f}%" for x in sec[:2]) + " / 약한 "
+             + ", ".join(f"{x[0]} {x[5]:+.2f}%" for x in sec[::-1][:2]), ""]
+    return L[:5] + [""] + head5 + L[5:]
 
 
 def main(argv=None):
@@ -239,8 +317,10 @@ def main(argv=None):
     ap.add_argument("market", choices=["KR", "US"])
     ap.add_argument("day")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--prev", default="", help="이전 순위 파일·직전 가람_보고서.txt 가 든 폴더(tools/summary_prev.sh)")
     a = ap.parse_args(argv)
-    lines = kr(a.out, a.day) if a.market == "KR" else us(a.out, a.day)
+    pv = a.prev or None
+    lines = kr(a.out, a.day, pv) if a.market == "KR" else us(a.out, a.day, pv)
     if not lines:
         print("요약: 상태 파일 없음 — 건너뜀")
         return 0

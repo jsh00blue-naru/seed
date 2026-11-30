@@ -31,6 +31,7 @@ jobs:
             rclone copy "$S/$p" "out/$p" --include "${D}_*" 2>/dev/null || true
           done
           find out -type f | sed 's|^out/||'
-          python3 -m seed.summary "$M" "$D" --out out
+          tools/summary_prev.sh prev || true
+          python3 -m seed.summary "$M" "$D" --out out --prev prev
           rclone copy out/09_요약 "$S/09_요약" -v 2>&1 | grep -E 'Copied|ERROR' || true
           echo "-----"; head -c 6000 out/09_요약/$M/$Y/*.md
