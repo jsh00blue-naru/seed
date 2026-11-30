@@ -111,7 +111,7 @@ jobs:
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: |
-          sudo apt-get install -y -qq fonts-noto-cjk >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-dejavu-core >/dev/null 2>&1 || true
           pip install -q weasyprint markdown
           D="${{ steps.pick.outputs.date }}"
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt --exclude "자동검증*" || true
@@ -126,6 +126,7 @@ jobs:
             Y=${D:0:4}
             F=$( (rclone lsf "seed:seed자료/09_요약/$M/$((Y-1))"; rclone lsf "seed:seed자료/09_요약/$M/$Y") 2>/dev/null | grep '_요약.md$' | sort | tail -1)
             [ -n "$F" ] && rclone copyto "seed:seed자료/09_요약/$M/${F:0:4}/$F" "sum/$F" && SUMS="$SUMS,sum/$F"
+            [ -n "$F" ] && rclone copyto "seed:seed자료/09_요약/$M/${F:0:4}/${F%.md}.json" "sum/${F%.md}.json" 2>/dev/null || true
           done
           N=$(rclone lsf -R --files-only "seed:seed자료/10_분석" --include "발송완료.txt" 2>/dev/null | wc -l)
           PREVF=$(rclone lsf -R --files-only "seed:seed자료/10_분석" --include "발송완료.txt" 2>/dev/null | sort | tail -1)
@@ -143,7 +144,7 @@ jobs:
           GMAIL_ADDRESS: ${{ secrets.GMAIL_ADDRESS }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: |
-          sudo apt-get install -y -qq fonts-noto-cjk >/dev/null 2>&1 || true
+          sudo apt-get install -y -qq fonts-noto-cjk fonts-dejavu-core >/dev/null 2>&1 || true
           pip install -q weasyprint markdown
           mkdir -p work sum && cp tests/sample/*.txt work/
           F=$(rclone lsf -R "seed:seed자료/09_요약/KR" 2>/dev/null | grep '_요약.md$' | sort | tail -1)

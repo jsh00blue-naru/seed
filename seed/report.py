@@ -360,7 +360,22 @@ def main(argv=None):
         if mm and os.path.exists(x):
             dates[mm.group(2)] = mm.group(1)
     edition = "1"
-    html_text, st = build_html(a.date, a.trial, edition, d, {"md": sm, "dates": dates})
+    import json
+    dash = {}
+    for x in a.summaries.split(","):
+        j = x[:-3] + ".json" if x.endswith(".md") else ""
+        if j and os.path.exists(j):
+            try:
+                dd = json.load(open(j, encoding="utf-8"))
+                dash[dd.get("market")] = dd
+            except ValueError:
+                pass
+    try:
+        from seed import pdfview
+        html_text, st = pdfview.build(a.date, a.trial, edition, d, {"md": sm, "dates": dates}, dash.get("KR"), dash.get("US"))
+    except Exception as e:  # 새 모양에서 문제가 나면 예전 모양으로라도 보낸다
+        print("새 PDF 모양 실패 — 예전 모양으로:", repr(e))
+        html_text, st = build_html(a.date, a.trial, edition, d, {"md": sm, "dates": dates})
     k = kind_of(a.date) or "매일"
     pdf = a.pdf or os.path.join(d, f"seed_{k}보고서_{a.date}.pdf")
     to_pdf(html_text, pdf)
