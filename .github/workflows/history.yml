@@ -39,14 +39,17 @@ jobs:
       - name: rclone 준비
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
-        run: tools/rclone_setup.sh
-      - name: 공시 과거분 (DART, 한 번에 6천 호출까지)
+        run: |
+          tools/rclone_setup.sh
+          date +%s > JOB_START
+      - name: 공시 과거분 (DART, 한 번에 6천 호출까지, 40분까지)
         if: inputs.streams == '' || contains(inputs.streams, 'dart')
         continue-on-error: true
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
-          python3 -m seed.dart backfill --out dart_out --max-calls 6000
+          # 11-30: DART 가 4시간을 써서 받기가 6시간 제한에 걸려 두 번 잘림 → 40분에서 끊고 받은 만큼 올림
+          timeout 2400 python3 -m seed.dart backfill --out dart_out --max-calls 6000 || echo "DART 40분 — 여기까지"
           [ -d dart_out ] && rclone move dart_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
       - name: 미국 공시 과거분 (SEC, 30분까지)
         if: inputs.streams == '' || contains(inputs.streams, 'sec')
@@ -61,8 +64,11 @@ jobs:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: |
+          # 남은 시간 안에서만(작업 제한 355분 − 앞 단계 − 여유 20분), 최대 240분
+          EL=$(( ( $(date +%s) - $(cat JOB_START 2>/dev/null || date +%s) ) / 60 )); B=$(( 335 - EL )); W="${{ inputs.budget || '240' }}"
+          [ "$B" -gt "$W" ] && B=$W; [ "$B" -lt 10 ] && B=10; echo "받기 예산 ${B}분(앞 단계 ${EL}분)"
           python3 -m seed.history --streams "$(echo "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin,idx' }}" | sed 's/,*dart//; s/,*sec//; s/^,//')" \
-            --budget-min "${{ inputs.budget || '240' }}" --limit "${{ inputs.limit || '0' }}"
+            --budget-min "$B" --limit "${{ inputs.limit || '0' }}"
       - name: 다 받았으면 예약 끄기
         if: github.event_name == 'schedule'
         env:

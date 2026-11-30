@@ -115,6 +115,15 @@ jobs:
           pip install -q weasyprint markdown
           D="${{ steps.pick.outputs.date }}"
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt --exclude "자동검증*" || true
+          # 수집일지에 그 날짜 발송 기록이 있어도 다시 보내지 않음(11-30: 예약이 5시간 늦게 돌아 한 번 더 보냄)
+          rclone copyto "seed:seed자료/00_안내/수집일지.csv" jr.csv 2>/dev/null || : > jr.csv
+          if python3 - "$D" <<'PY'
+          import csv, sys
+          d = sys.argv[1]
+          rows = list(csv.DictReader(open("jr.csv", encoding="utf-8-sig"))) if open("jr.csv", "rb").read(1) else []
+          sys.exit(0 if any(r.get("작업") in ("매일보고서", "주간보고서") and r.get("거래일") == d and (r.get("결과") or "").startswith("정상") for r in rows) else 1)
+          PY
+          then echo "수집일지에 $D 발송 기록 있음 — 다시 보내지 않음"; exit 0; fi
           if [ -f work/발송완료.txt ]; then
             echo "이미 보냄"
             printf '{"시각":"'"$(TZ=Asia/Seoul date '+%F %T')"'","작업":"보고서발송","거래일":"%s","결과":"이미 보냄","내용":"중복 발송 안 함"}' "$D" > SUMMARY.json
