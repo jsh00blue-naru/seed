@@ -32,28 +32,26 @@ def test_table_parse_tabs():
 
 def test_watch_flow(tmp_path):
     t = str(tmp_path)
-    setup(t, "2026-11-27", 100, 100, 100)
-    setup(t, "2026-11-30", 105, 89, 100)       # 주성 −11% → 손절
+    setup(t, "2026-11-30", 100, 100, 100)     # 보고서 받은 날 = 편입가
+    setup(t, "2026-12-01", 105, 89, 100)      # 주성 −11% → 손절
     f = f"{t}/watch.csv"
-    rows, log = w.update(f, "KR", "2026-11-30", f"{t}/2026-11-30", REP, "2026-11-30", ["2026-11-27"], f"{t}/2026-11-27")
+    rows, log = w.update(f, "KR", "2026-11-30", f"{t}/2026-11-30", REP, "2026-11-30", ["2026-11-27"], "")
+    assert {r["종목명"] for r in rows} == {"삼성SDI", "주성엔지니어링"}   # 미국 줄은 KR 에서 안 받음
+    rows, log = w.update(f, "KR", "2026-12-01", f"{t}/2026-12-01", REP, "2026-11-30", ["2026-11-27", "2026-11-30"], "")
     st = {r["종목명"]: r for r in rows}
-    assert set(st) == {"삼성SDI", "주성엔지니어링"}            # 미국 줄은 KR 에서 안 받음
     assert st["삼성SDI"]["상태"] == "관찰" and st["삼성SDI"]["수익률%"] == "5.00" and st["삼성SDI"]["고른AI"] == "나루·가람"
     assert st["주성엔지니어링"]["상태"] == "편출" and "손절" in st["주성엔지니어링"]["편출사유"]
-    # 다음 보고서: 삼성SDI 빼기(AI 둘)
+    # 다음 보고서(12-01): 삼성SDI 빼기(AI 둘), 주성 다시 편입(편출 뒤 새 줄)
     rep2 = REP.replace("| 국내 | 삼성SDI | 006400 | 편입 | 나루·가람 |", "| 국내 | 삼성SDI | 006400 | 빼기 | 나루·가람 |")
-    setup(t, "2026-12-01", 106, 90, 100)
-    rows, log = w.update(f, "KR", "2026-12-01", f"{t}/2026-12-01", rep2, "2026-12-01", ["2026-11-27", "2026-11-30"], f"{t}/2026-11-30")
+    rows, log = w.update(f, "KR", "2026-12-01", f"{t}/2026-12-01", rep2, "2026-12-01", ["2026-11-27", "2026-11-30"], "")
     sdi = [r for r in rows if r["종목명"] == "삼성SDI"]
     assert sdi[0]["상태"] == "편출" and sdi[0]["편출사유"] == "AI 빼기"
-    # 주성은 다시 편입(편출 뒤 새 줄)
     assert sum(1 for r in rows if r["종목명"] == "주성엔지니어링") == 2
     assert "<svg" in w.spark_svg(["100", "105", "103"])
 
 
 def test_ledger_takes_only_new(tmp_path):
     t = str(tmp_path)
-    setup(t, "2026-11-27", 100, 100, 100)
     setup(t, "2026-11-30", 110, 100, 100)
     wr(f"{t}/prev/가람_보고서.txt", REP)
     wr(f"{t}/prev/보고서날짜.txt", "2026-11-30")

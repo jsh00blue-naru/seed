@@ -109,7 +109,7 @@ def picked_us(text, st):
 def last_report(prev):
     p = os.path.join(prev or "", "가람_보고서.txt")
     if prev and os.path.exists(p):
-        name = open(os.path.join(prev, "보고서날짜.txt"), encoding="utf-8").read().strip() \
+        name = open(os.path.join(prev, "보고서날짜.txt"), encoding="utf-8-sig").read().strip() \
             if os.path.exists(os.path.join(prev, "보고서날짜.txt")) else ""
         return open(p, encoding="utf-8-sig").read(), name
     return "", ""

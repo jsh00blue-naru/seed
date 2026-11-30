@@ -1,6 +1,7 @@
 """관찰 목록 — 보고서 '관찰 목록 판단' 표(옛 보고서는 7절 주목 종목)로 편입하고, 매일 종가로 관찰하다가 규칙에 맞으면 편출한다.
 모의 관리이며 주문은 없다(사용자 2026-11-30: 손절 −10%, 목표 +20%, 20거래일, AI 둘 이상 '빼기', 최대 15종목).
 
+편입가 = 보고서를 받은 날(그 시장 첫 거래일)의 시가 — 실제로 살 수 있었던 가격(2026-11-30 나루 의견). 수익률은 다음 거래일부터.
 파일: 드라이브 seed자료/11_장부/관찰목록.csv — 한 줄 = 한 번의 편입(편출 뒤 다시 들어오면 새 줄)
   상태(관찰/편출), 시장, 종목코드, 종목명, 고른AI, 이유, 편입보고서, 기준일, 편입가, 기준지수,
   최근일, 최근가, 수익률%, 지수대비%, 최고%, 최저%, 경과일, 흐름(편입 뒤 종가; 로 이음), 최근판단, 편출일, 편출사유
@@ -9,7 +10,7 @@ import csv
 import os
 import re
 
-from seed.ledger import (bench_code, bench_value, num, price_of, read, state_path)
+from seed.ledger import (bench_code, bench_value, entry, num, price_of, read, state_path)
 
 STOP, TARGET, DAYS, MAXN = -10.0, 20.0, 20, 15
 COLS = ["상태", "시장", "종목코드", "종목명", "고른AI", "이유", "편입보고서", "기준일", "편입가", "기준지수",
@@ -112,12 +113,8 @@ def update(path, market, day, out, text, rday, dates, base_root):
     seen_report = any(r["편입보고서"] == rday and r["시장"] == market for r in rows) or \
         any(r["최근판단"].startswith(rday) and r["시장"] == market for r in rows)
     if text and rday and not seen_report:
-        bday = max((d for d in dates if d < rday), default="")
-        bstate = read(state_path(base_root, market, bday)) if bday else []
-        if market == "KR":
-            bstate = [r for r in bstate if r.get("종류") in ("ST", "EF", "EN")]
-        by = {r.get("종목코드"): r for r in bstate}
-        for code, name, j, who, why in picks_from_report(text, market, bstate or list(today.values())):
+        bday, by, pick = entry(out, market, day, rday)
+        for code, name, j, who, why in (picks_from_report(text, market, list(by.values())) if by else []):
             cur = next((r for r in live() if r["시장"] == market and r["종목코드"] == code), None)
             if cur:
                 cur["최근판단"] = f"{rday} {j}"
@@ -128,13 +125,13 @@ def update(path, market, day, out, text, rday, dates, base_root):
             if j == "빼기":
                 continue
             s = by.get(code)
-            p0 = (s or {}).get("주식현재가" if market == "KR" else "현재가", "")
+            p0 = pick(s)
             if not p0:
                 continue
             r = {c: "" for c in COLS}
             r.update({"상태": "관찰", "시장": market, "종목코드": code, "종목명": name, "고른AI": who, "이유": why,
                       "편입보고서": rday, "기준일": bday, "편입가": p0,
-                      "기준지수": bench_value(base_root, market, bday, bench_code(market, s)) or "",
+                      "기준지수": bench_value(out, market, bday, bench_code(market, s), "시가") or "",
                       "최근판단": f"{rday} 편입", "흐름": p0, "최고%": "0.00", "최저%": "0.00", "경과일": "0"})
             rows.append(r)
             log["편입"].append((name, who, why))
@@ -219,7 +216,7 @@ def main(argv=None):
     p = os.path.join(a.prev, "가람_보고서.txt")
     text = open(p, encoding="utf-8-sig").read() if os.path.exists(p) else ""
     q = os.path.join(a.prev, "보고서날짜.txt")
-    rday = open(q, encoding="utf-8").read().strip() if os.path.exists(q) else ""
+    rday = open(q, encoding="utf-8-sig").read().strip() if os.path.exists(q) else ""
     rows, log = update(a.file, a.market, a.day, a.out, text, rday, dates, a.base)
     with open(os.path.splitext(a.file)[0] + f"_오늘_{a.market}.json", "w", encoding="utf-8") as f:
         json.dump(log, f, ensure_ascii=False)

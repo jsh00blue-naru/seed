@@ -39,10 +39,10 @@ def esc(x):
     return html.escape(str(x if x is not None else ""))
 
 
-def arrow(v, nd=2, pct=True):
+def arrow(v, nd=2, pct=True, unit=None):
     if v is None:
         return "<span class='eq'>–</span>"
-    s = "%" if pct else ""
+    s = unit if unit is not None else ("%" if pct else "")
     if v > 0:
         return f"<span class='up'>▲ +{v:,.{nd}f}{s}</span>"
     if v < 0:
@@ -77,7 +77,7 @@ def breadth(d, label):
             f" · 신고 {hi} / 신저 {lo}</div></div>")
 
 
-def diverge(items, unit="%", nd=2, width=None):
+def diverge(items, unit="%", nd=2, width=None, u=None):
     """[[이름, 값]] → 가운데 0 기준 좌우 막대"""
     if not items:
         return "<p class='meta'>(자료 없음)</p>"
@@ -90,7 +90,7 @@ def diverge(items, unit="%", nd=2, width=None):
         neg = f"<span class='bar bdn' style='width:{w:.0f}%'></span>" if v < 0 else ""
         pos = f"<span class='bar bup' style='width:{w:.0f}%'></span>" if v > 0 else ""
         rows.append(f"<div class='row'><div class='l'>{esc(n)}</div><div class='neg'>{neg}</div>"
-                    f"<div class='pos'>{pos}</div><div class='val'>{arrow(v, nd, unit == '%')}</div></div>")
+                    f"<div class='pos'>{pos}</div><div class='val'>{arrow(v, nd, unit == '%', u)}</div></div>")
     return "".join(rows)
 
 
@@ -131,10 +131,10 @@ def watch_table(dk, du):
         k = int(w.get("경과") or 0)
         prog = f"<span style='white-space:nowrap'><span class='prog'><i style='width:{min(k / 20 * 100, 100):.0f}%'></i></span> {k}/20</span>"
         st = esc(w["상태"].split(" ")[0]) + (f"<br><span class='meta'>{esc(w['사유'])}</span>" if w.get("사유") else "")
-        h.append(f"<tr><td>{st}</td><td style='white-space:nowrap'>{mk}</td><td>{esc(w['종목'])}</td><td class='num'>{esc(w['편입'][5:])}</td>"
+        h.append(f"<tr><td>{st}</td><td style='white-space:nowrap'>{mk}</td><td style='white-space:nowrap'>{esc(str(w['종목'])[:10])}</td><td class='num'>{esc(w['편입'][5:])}</td>"
                  f"<td class='num'>{esc(w.get('편입가', ''))} → {esc(w.get('현재가', ''))}</td>"
                  f"<td class='num'>{arrow(w['수익률'])}</td><td>{spark_svg(w.get('흐름', []))}</td>"
-                 f"<td class='num'>{arrow(w.get('지수대비'))}</td><td>{prog}</td><td>{esc(w['AI'])}</td></tr>")
+                 f"<td class='num'>{arrow(w.get('지수대비'), unit='%p')}</td><td>{prog}</td><td style='white-space:nowrap'>{esc(w['AI'])}</td></tr>")
     h.append("</table><p class='meta'>이 표 = 어젯밤까지 수집한 종가 기준. 아래 '오늘 판단'의 편입은 오늘 밤(국내)·내일 새벽(미국) 수집 때 이 표에 들어옵니다.<br>● 관찰 · ★ 목표(+20%) 근접 · ⚠ 손절(−10%) 근접 · ✕ 편출. 20거래일이 지나거나 AI 둘 이상이 빼자고 하면 편출. 모의 관리(주문 없음)</p>")
     return "".join(h)
 
@@ -160,7 +160,7 @@ def scoreboard(dk, du):
             items = [[f"{who} ({sc[who][h][1]}건, 이긴 {sc[who][h][2]:.0f}%)" if len(sc[who][h]) > 2 else f"{who} ({sc[who][h][1]})",
                       sc[who][h][0]] for who in sc if sc[who].get(h)]
             if items:
-                part.append(f"<div class='meta'><b>{h}거래일 뒤</b></div>" + diverge(items))
+                part.append(f"<div class='meta'><b>{h}거래일 뒤</b></div>" + diverge(items, u="%p"))
         if part:
             out.append(f"<div class='sec'>{mk} — 보고서가 고른 종목, 지수보다 얼마나 더 갔나 (평균 %p · 건수 · 지수를 이긴 비율)</div>" + "".join(part))
     return "".join(out) or "<p class='meta'>성적 자료가 아직 없습니다(편입 다음 거래일부터 쌓임).</p>"
@@ -305,8 +305,13 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     h.append(R.md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 아직 없음(07:52 에 만들어짐)"))
     h.append(R.md("- 나루 검증: " + ("✔ 완료 — 정정 사항은 1쪽 상자" if R.has_content(chk) else "✕ 미완료 — 자동 대조만 거친 수치")))
     un = pick(secs, "미검증")
-    if un:
-        h.append("<div class='sec'>미검증</div>" + R.md(un))
+    nun = pick(sections(chk), "미검증") if R.has_content(chk) else ""
+    if un or nun:
+        h.append("<div class='sec'>미검증 — 아직 확인 못 한 것</div>")
+        if un:
+            h.append("<div class='meta'>가람 보고서</div>" + R.md(un))
+        if nun:
+            h.append("<div class='meta'>나루 검증</div>" + R.md(nun))
     def mk(n, v):
         if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(rep):
             return "– 합본 — 없음(가람이 메모를 직접 읽어 정리 · 정상)"

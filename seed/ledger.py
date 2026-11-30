@@ -1,7 +1,7 @@
 """주목 종목 장부 — 보고서 7절(주목 종목)에 나온 종목을 쌓고, 1·5·10·20거래일 뒤 수익률을 매일 채운다(모의 매매, 주문 없음).
 
 장부: 드라이브 seed자료/11_장부/주목종목_장부.csv (한 줄 = 보고서 하루의 종목 하나)
-  보고서날짜, 시장, 종목코드, 종목명, 고른AI(벼리·나루·가람 중), 기준일(보고서가 본 마지막 거래일), 기준가, 기준지수,
+  보고서날짜, 시장, 종목코드, 종목명, 고른AI(벼리·나루·가람 중), 기준일(보고서를 받은 날 = 그 시장 첫 거래일), 기준가(그날 시가 = 실제로 살 수 있었던 가격), 기준지수(그날 지수 시가),
   1일_날짜·1일_가격·1일_수익률%·1일_지수대비%, 5일_…, 20일_…
 'n일' = 기준일 뒤 n번째 거래일(그 시장 상태 파일이 있는 날). 수집이 빠져 n번째 날을 지나치면 처음 만난 날 값으로 채움(날짜 칸에 실제 날짜).
 지수대비 = 종목 수익률 − 같은 기간 지수 수익률(국내: 코스피(코스닥 종목은 코스닥), 미국: S&P 500).
@@ -59,11 +59,23 @@ def bench_code(market, srow):
     return "QGG01P" if (srow or {}).get("시장", "").startswith(("코스닥", "KOSDAQ", "Q")) else "KGG01P"
 
 
-def bench_value(root, market, day, code):
+def bench_value(root, market, day, code, field="현재지수"):
     for r in read(index_path(root, market, day)):
         if r.get("지수코드") == code:
-            return num(r.get("현재지수"))
+            return num(r.get(field)) or num(r.get("현재지수"))
     return None
+
+
+def entry(out, market, day, rday):
+    """편입 기준(2026-11-30 나루 의견 — 실제로 살 수 있었던 가격): 보고서를 받은 날(그 시장 첫 거래일)의 시가.
+    → (기준일, {코드: 행}, 가격 고르는 함수). 보고서 날보다 이른 자료면 아직 기준을 못 잡음."""
+    if not rday or day < rday:
+        return "", {}, None
+    st = read(state_path(out, market, day))
+    if market == "KR":
+        st = [r for r in st if r.get("종류") in ("ST", "EF", "EN")]
+    pick = lambda r: (r or {}).get("시가") if num((r or {}).get("시가")) else (r or {}).get("주식현재가" if market == "KR" else "현재가", "")
+    return day, {r.get("종목코드"): r for r in st}, pick
 
 
 def parse_picks(text, market, stocks):
@@ -111,22 +123,18 @@ def update(led, market, day, out, prev, dates, base_root):
     # 1) 새 보고서의 주목 종목 추가
     text = open(os.path.join(prev, "가람_보고서.txt"), encoding="utf-8-sig").read() \
         if prev and os.path.exists(os.path.join(prev, "가람_보고서.txt")) else ""
-    rday = open(os.path.join(prev, "보고서날짜.txt"), encoding="utf-8").read().strip() \
+    rday = open(os.path.join(prev, "보고서날짜.txt"), encoding="utf-8-sig").read().strip() \
         if prev and os.path.exists(os.path.join(prev, "보고서날짜.txt")) else ""
     if text and rday and not any(r["보고서날짜"] == rday and r["시장"] == market for r in rows):
-        bday = max((d for d in dates if d < rday), default="")  # 보고서가 본 마지막 거래일
-        bstate = read(state_path(base_root, market, bday)) if bday else []
-        if bstate:
-            if market == "KR":
-                bstate = [r for r in bstate if r.get("종류") in ("ST", "EF", "EN")]
-            by = {r.get("종목코드"): r for r in bstate}
+        bday, by, pick = entry(out, market, day, rday)
+        if by:
             from seed.watch import picks_from_report
-            for code, name, who in [(c, n, w) for c, n, j, w, _ in picks_from_report(text, market, bstate) if j == "편입"]:
+            for code, name, who in [(c, n, w) for c, n, j, w, _ in picks_from_report(text, market, list(by.values())) if j == "편입"]:
                 s = by.get(code)
                 r = {c: "" for c in COLS}
                 r.update({"보고서날짜": rday, "시장": market, "종목코드": code, "종목명": name, "고른AI": who,
-                          "기준일": bday, "기준가": (s or {}).get("주식현재가" if market == "KR" else "현재가", ""),
-                          "기준지수": bench_value(base_root, market, bday, bench_code(market, s)) or ""})
+                          "기준일": bday, "기준가": pick(s),
+                          "기준지수": bench_value(out, market, bday, bench_code(market, s), "시가") or ""})
                 rows.append(r)
                 added += 1
     # 2) 오늘 가격으로 수익률 채우기
