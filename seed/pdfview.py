@@ -227,6 +227,13 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     rep, chk = R.read(d, "가람_보고서"), R.read(d, "나루_검증")
     st = {n: R.status(R.read(d, n)) for n in R.MEMOS + ["합본", "가람_보고서", "나루_검증"]}
     dates = " · ".join(f"{m} {esc(v)}" for m, v in summaries.get("dates", {}).items()) or "요약 없음"
+    # 발송 직전 확인: 가람 보고서가 '완료'가 아니면 GitHub 자동 정리판(A안)
+    auto_used, orig_rep = None, rep
+    if not (R.is_done(rep) and R.has_content(rep)):
+        from seed import fallback
+        fb, who = fallback.build(d)
+        auto_used = who
+        rep = fb
     secs = sections(rep) if R.has_content(rep) else {}
     new_fmt = bool(pick(secs, "관찰 목록 판단", "의견 비교"))
     fix = R.corrections(d)
@@ -235,6 +242,10 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
         h.append("<div class='box fix'><b>미리보기</b> — 모양 확인용. 관찰 목록·성적·검증 숫자는 시험 값일 수 있습니다.</div>")
 
     # ── 1쪽
+    if auto_used is not None:
+        h.append("<div class='box fix'><b>가람 정리 없음 → GitHub 자동 정리판</b> — "
+                 + (f"{'·'.join(auto_used)} 메모로 채웠습니다(칸마다 출처 표시)." if auto_used else
+                    "AI 메모가 하나도 없어 자동 요약·검증 자료로만 만들었습니다.") + "</div>")
     h.append(f"<div class='ptitle'>seed {k} 보고서 — {esc(R.label(day))} "
              f"{'<span class=tag>시범</span>' if trial else ''}</div>")
     dd = summaries.get("dates", {})
@@ -245,8 +256,6 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     concl = pick(secs, "한 줄 결론", "결론")
     if concl:
         h.append("<div class='concl'>" + R.md(concl) + "</div>")
-    elif not R.has_content(rep):
-        h.append("<div class='box'><b>가람 정리 없음</b> — 3쪽에 메모로 대신합니다.</div>")
     if fix:
         h.append("<div class='box fix'><b>⚠ 정정 사항 — 본문보다 이것이 맞습니다</b>" + R.md("\n".join(fix)) + "</div>")
     h.append("<div class='sec'>시장 폭 (상승 ▲ / 하락 ▼ 종목 수)</div>" + breadth(dk, "국내 주식") + breadth(du, "미국"))
@@ -289,8 +298,7 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
         r = R.tidy(re.sub(r"^#\s.*\n", "", R.body(rep), count=1))
         h.append(R.md(r))
     else:
-        mer = R.read(d, "합본")
-        h.append(R.md(R.tidy(R.body(mer))) if mer.strip() else "<p>합본도 없음.</p>")
+        h.append("<p class='meta'>AI 의견 없음 — 1·2·4쪽의 자동 요약·검증만 참고하세요.</p>")
 
     # ── 4쪽
     h.append("<div class='page'></div><div class='ptitle'>성적 · 검증</div>")
@@ -313,8 +321,10 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
         if nun:
             h.append("<div class='meta'>나루 검증</div>" + R.md(nun))
     def mk(n, v):
-        if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(rep):
+        if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(orig_rep):
             return "– 합본 — 없음(가람이 메모를 직접 읽어 정리 · 정상)"
+        if n == "가람_보고서" and auto_used is not None:
+            return f"✕ 가람_보고서 — {esc(v)} → GitHub 자동 정리판으로 대신함"
         return f"{'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(n)} — {esc(v)}"
     h.append("<div class='sec'>작성 상태</div><table>" + "".join(f"<tr><td style='white-space:nowrap'>{mk(n, v)}</td></tr>" for n, v in st.items()) + "</table>")
     h.append("<p class='meta'>원문·전문: 드라이브 seed자료/10_분석/(날짜) · 관찰 목록·장부: 11_장부</p>")

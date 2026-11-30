@@ -300,7 +300,11 @@ def to_pdf(html_text, path):
 
 
 def first_line_conclusion(d):
-    t = body(read(d, "가람_보고서"))
+    raw = read(d, "가람_보고서")
+    if not (is_done(raw) and has_content(raw)):   # 가람 정리 없음 → 자동 정리판의 결론(출처 붙음)
+        from seed import fallback
+        raw = fallback.build(d)[0]
+    t = body(raw)
     m = re.search(r"한 줄 결론[^\n]*\n+([^\n#]+)", t)
     # 가람 문서는 "  - \\- 문장" 처럼 글머리표가 겹쳐 내려옴 → 앞의 *, -, \\, 공백을 걷어 냄
     return re.sub(r"^[\s*\\\-•·]+", "", m.group(1)).strip() if m else ""
@@ -397,6 +401,8 @@ def main(argv=None):
     subj = f"[seed] {label(a.date)} {k} 분석 보고서" + (" (시범)" if a.trial else "") + (" (샘플)" if a.mode == "sample" else "")
     text = (f"{label(a.date)} {k} 분석 보고서입니다(PDF 첨부).\n\n" + (f"한 줄 결론: {concl}\n\n" if concl else "")
             + auto_line(d)
+            + ("※ 가람 보고서가 발송 시각까지 완료되지 않아 GitHub 자동 정리판으로 보냅니다(메모 출처 표시).\n\n"
+               if not (is_done(read(d, "가람_보고서")) and has_content(read(d, "가람_보고서"))) else "")
             + "작성 상태:\n" + "\n".join(f"- {n}: {v}" for n, v in st.items())
             + "\n\n원문: 구글 드라이브 seed자료/10_분석/" + a.date[:4] + "/" + a.date + "/\n"
             "투자 판단은 사용자가 합니다. 종목 추천이 아닙니다.\n")
