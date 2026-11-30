@@ -346,10 +346,23 @@ def main(argv=None):
     ap.add_argument("market", choices=["KR", "US"])
     ap.add_argument("day")
     ap.add_argument("--out", default="out")
+    ap.add_argument("--ledger", default="", help="주목 종목 장부 csv(seed/ledger.py)")
     ap.add_argument("--prev", default="", help="이전 순위 파일·직전 가람_보고서.txt 가 든 폴더(tools/summary_prev.sh)")
     a = ap.parse_args(argv)
     pv = a.prev or None
     lines = kr(a.out, a.day, pv) if a.market == "KR" else us(a.out, a.day, pv)
+    if a.ledger and os.path.exists(a.ledger):
+        from seed import ledger
+        rows = ledger.read(a.ledger)
+        mine = [r for r in rows if r["시장"] == a.market]
+        if mine:
+            lines += [f"## 주목 종목 장부 — 성적 ({'국내' if a.market == 'KR' else '미국'}, 모의, 주문 없음)", "",
+                      "보고서 7절 종목을 기준일 종가에 샀다고 보고 1·5·20거래일 뒤 수익률. 지수대비 = 종목 − 같은 기간 지수(국내 코스피/코스닥, 미국 S&P 500). 괄호 = 건수", ""]
+            lines += ledger.scoreboard(rows, a.market) + [""]
+            recent = sorted(mine, key=lambda r: r["보고서날짜"], reverse=True)[:12]
+            lines += table("장부 최근 종목", ["보고서", "종목", "고른AI", "기준일", "1일%", "5일%", "20일%"],
+                           [[r["보고서날짜"], r["종목명"], r["고른AI"], r["기준일"], r["1일_수익률%"] or "-",
+                             r["5일_수익률%"] or "-", r["20일_수익률%"] or "-"] for r in recent])
     if not lines:
         print("요약: 상태 파일 없음 — 건너뜀")
         return 0
