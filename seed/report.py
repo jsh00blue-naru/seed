@@ -332,6 +332,7 @@ def main(argv=None):
     ap.add_argument("--summaries", default="", help="09_요약 md 파일들(쉼표)")
     ap.add_argument("--pdf", default="")
     ap.add_argument("--no-mail", action="store_true")
+    ap.add_argument("--preview", action="store_true", help="PDF 맨 위에 '미리보기' 표시")
     ap.add_argument("--prev", default="", help="직전 발송완료.txt(빈 칸 연속 감시)")
     a = ap.parse_args(argv)
     d = a.dir
@@ -381,7 +382,8 @@ def main(argv=None):
                 pass
     try:
         from seed import pdfview
-        html_text, st = pdfview.build(a.date, a.trial, edition, d, {"md": sm, "dates": dates}, dash.get("KR"), dash.get("US"))
+        html_text, st = pdfview.build(a.date, a.trial, edition, d, {"md": sm, "dates": dates}, dash.get("KR"), dash.get("US"),
+                                      preview=a.preview)
     except Exception as e:  # 새 모양에서 문제가 나면 예전 모양으로라도 보낸다
         print("새 PDF 모양 실패 — 예전 모양으로:", repr(e))
         html_text, st = build_html(a.date, a.trial, edition, d, {"md": sm, "dates": dates})

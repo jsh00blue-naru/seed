@@ -23,7 +23,7 @@ CSS2 = R.CSS + """
 .row { display: flex; align-items: center; font-size: 7.5pt; margin: 0; line-height: 1.25; }
 .row .l { width: 32%; text-align: right; padding-right: 4pt; white-space: nowrap; overflow: hidden; }
 .row .neg { width: 22%; text-align: right; } .row .pos { width: 22%; } .row .val { width: 24%; padding-left: 3pt; white-space: nowrap; }
-.two { display: flex; gap: 10pt; } .two > div { flex: 1; min-width: 0; }
+.two { display: flex; gap: 18pt; } .two > div { flex: 1; min-width: 0; } .two > div + div { border-left: 1px dashed #ccc; padding-left: 10pt; }
 .sec { font-size: 10pt; font-weight: bold; margin: 8pt 0 3pt; border-left: 4pt solid #555; padding-left: 5pt; }
 .ptitle { font-size: 13pt; font-weight: bold; border-bottom: 2px solid #333; margin: 0 0 6pt; padding-bottom: 2pt; }
 .prog { display: inline-block; width: 40pt; height: 5pt; background: #eee; vertical-align: middle; }
@@ -143,7 +143,7 @@ def cand_table(d, title, us=False):
     c = (d or {}).get("cand") or []
     if not c:
         return ""
-    name = (lambda n, code: f"{code} <span class='meta'>{esc(str(n)[:14].title())}</span>") if us else (lambda n, code: esc(n))
+    name = (lambda n, code: f"<b>{code}</b> <span class='meta'>{esc(str(n).split()[0].title() if n else '')}</span>") if us else (lambda n, code: esc(n))
     return (f"<div class='sec'>{esc(title)}</div><table><tr><th>종목</th><th>등락</th><th>점수</th><th>이유</th></tr>"
             + "".join(f"<tr><td>{name(n, code)}</td><td class='num'>{arrow(p)}</td><td class='num'>{'■' * int(s)}</td>"
                       f"<td>{esc(t)}</td></tr>" for n, code, p, s, t in c[:8]) + "</table>")
@@ -222,7 +222,7 @@ def mark_split(md_text):
     return md_text.replace("◆", "<b style='color:#c62828'>◆</b>")
 
 
-def build(day, trial, edition, d, summaries, dk, du):
+def build(day, trial, edition, d, summaries, dk, du, preview=False):
     k = R.kind_of(day) or "매일"
     rep, chk = R.read(d, "가람_보고서"), R.read(d, "나루_검증")
     st = {n: R.status(R.read(d, n)) for n in R.MEMOS + ["합본", "가람_보고서", "나루_검증"]}
@@ -231,6 +231,8 @@ def build(day, trial, edition, d, summaries, dk, du):
     new_fmt = bool(pick(secs, "관찰 목록 판단", "의견 비교"))
     fix = R.corrections(d)
     h = [f"<html><head><meta charset='utf-8'><style>{CSS2}</style></head><body>"]
+    if preview:
+        h.append("<div class='box fix'><b>미리보기</b> — 모양 확인용. 관찰 목록·성적·검증 숫자는 시험 값일 수 있습니다.</div>")
 
     # ── 1쪽
     h.append(f"<div class='ptitle'>seed {k} 보고서 — {esc(R.label(day))} "
@@ -248,8 +250,8 @@ def build(day, trial, edition, d, summaries, dk, du):
     if fix:
         h.append("<div class='box fix'><b>⚠ 정정 사항 — 본문보다 이것이 맞습니다</b>" + R.md("\n".join(fix)) + "</div>")
     h.append("<div class='sec'>시장 폭 (상승 ▲ / 하락 ▼ 종목 수)</div>" + breadth(dk, "국내 주식") + breadth(du, "미국"))
-    h.append("<div class='two'><div><div class='sec'>국내 업종 — 강한 4 / 약한 4</div>" + sectors(dk)
-             + "</div><div><div class='sec'>미국 업종(대분류) — 강한 4 / 약한 4</div>" + sectors(du, 4) + "</div></div>")
+    h.append("<div class='two'><div><div class='sec'>국내 업종 — 위 4 / 아래 4</div>" + sectors(dk)
+             + "</div><div><div class='sec'>미국 업종(대분류) — 위 4 / 아래 4</div>" + sectors(du, 4) + "</div></div>")
     today = pick(secs, "오늘 볼 것")
     if today:
         h.append("<div class='sec'>오늘 볼 것</div>" + R.md(today))
@@ -276,6 +278,7 @@ def build(day, trial, edition, d, summaries, dk, du):
             if v:
                 if "공시" in title:
                     v = impact(v)
+                    title += " (▲ 긍정 · ▼ 부정 · ● 중립 · ? 유보 = 본문 미확인)"
                 h.append(f"<div class='sec'>{title}</div>" + mark_split(R.md(v)))
         h.append(memo_boxes(d, k))
         if k == "주간":
@@ -294,18 +297,21 @@ def build(day, trial, edition, d, summaries, dk, du):
     h.append(scoreboard(dk, du))
     auto = R.read(d, "자동검증")
     head = next((ln for ln in auto.splitlines() if ln.startswith("대조 ")), "")
-    h.append("<div class='sec'>검증</div>")
-    h.append(R.md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 없음"))
+    n_auto = sum("(자동 대조)" in x for x in fix)
+    n_naru = sum("(나루)" in x for x in fix)
+    h.append("<div class='sec'>검증 — 가람 보고서의 숫자가 원자료와 맞나</div>")
+    h.append(f"<p class='meta'>※ 위 '성적'은 관찰 종목의 수익률이고, 여기 '검증'은 보고서 글 속 숫자 대조입니다(서로 다른 것). "
+             f"1쪽 정정 상자 = 자동 {n_auto}건 + 나루 {n_naru}건(같은 내용은 하나로).</p>")
+    h.append(R.md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 아직 없음(07:52 에 만들어짐)"))
     h.append(R.md("- 나루 검증: " + ("✔ 완료 — 정정 사항은 1쪽 상자" if R.has_content(chk) else "✕ 미완료 — 자동 대조만 거친 수치")))
     un = pick(secs, "미검증")
     if un:
         h.append("<div class='sec'>미검증</div>" + R.md(un))
     def mk(n, v):
         if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(rep):
-            return "합본 – (가람이 메모를 직접 읽어 정리 — 정상)"
-        return f"{esc(n)} {'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(v)}"
-    marks = " · ".join(mk(n, v) for n, v in st.items())
-    h.append(f"<p class='meta'>작성 상태: {marks}</p>")
+            return "– 합본 — 없음(가람이 메모를 직접 읽어 정리 · 정상)"
+        return f"{'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(n)} — {esc(v)}"
+    h.append("<div class='sec'>작성 상태</div><table>" + "".join(f"<tr><td style='white-space:nowrap'>{mk(n, v)}</td></tr>" for n, v in st.items()) + "</table>")
     h.append("<p class='meta'>원문·전문: 드라이브 seed자료/10_분석/(날짜) · 관찰 목록·장부: 11_장부</p>")
     h.append("<div class='foot'>투자 판단은 사용자가 합니다. 종목 추천이 아니라 근거와 선택지입니다. "
              "시세 자료는 메리츠증권 이용 조건상 본인 투자 목적 전용(외부 공개 금지).</div></body></html>")
