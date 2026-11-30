@@ -42,3 +42,8 @@ def test_active_and_sunday():
     assert g.decide(T("2026-12-05T23:43"), [], [], [], set()) == []
     # 토요일 아침 미국 수집(뉴욕 금요일)
     assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-05T07:47"), [], ["a"], [], set())
+
+
+def test_no_resend_after_logged_send():
+    rows = [row("2026-12-01 06:40:00", "매일", "US", "정상"), row("2026-12-01 08:41:28", "보고서발송", "", "실패")]
+    assert g.decide(T("2026-12-01T09:27"), rows, ["합본"], [], set()) == []

@@ -89,7 +89,10 @@ def decide(now, rows, today_files, tomorrow_files, active):
             names = " ".join(today_files)
             if t >= merge_at + 10 and "합본" not in names and "발송완료" not in names:
                 out.append(("report.yml", {"mode": "merge", "date": day}))
-            if t >= send_at + 15 and "발송완료" not in names:
+            # 발송 기록: 폴더의 발송완료 또는 수집일지의 오늘 발송 줄(메일은 갔는데 뒤처리에서 멈춘 경우도 다시 보내지 않게)
+            sent_log = any((r.get("시각") or "")[:10] == day and r.get("작업") in ("보고서발송", "매일보고서", "주간보고서")
+                           for r in rows)
+            if t >= send_at + 15 and "발송완료" not in names and not sent_log:
                 out.append(("report.yml", {"mode": "send", "date": day}))
     return out
 

@@ -260,13 +260,16 @@ def main(argv=None):
             + "\n\n원문: 구글 드라이브 seed자료/10_분석/" + a.date[:4] + "/" + a.date + "/\n"
             "투자 판단은 사용자가 합니다. 종목 추천이 아닙니다.\n")
     send_mail(pdf, subj, text)
+    os.makedirs(os.path.join(d, "sent"), exist_ok=True)
+    with open(os.path.join(d, "sent", "발송완료.txt"), "w", encoding="utf-8") as f:  # 뒤에서 멈춰도 중복 발송 안 되게 먼저
+        json.dump({"보낸시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "판본": edition, "상태": st}, f, ensure_ascii=False)
     # 빈 칸 감시: 같은 AI 메모가 2번 연속 없으면 경고(수집일지 → 메일)
     warn = []
     prev = {}
-    if a.prev and os.path.exists(a.prev):
+    if a.prev and os.path.isfile(a.prev):
         try:
             prev = json.load(open(a.prev, encoding="utf-8")).get("상태", {})
-        except ValueError:
+        except (ValueError, OSError):
             prev = {}
     for n in MEMOS + ["가람_보고서", "나루_검증"]:
         if not st.get(n, "").startswith("완료") and prev and not str(prev.get(n, "")).startswith("완료"):
