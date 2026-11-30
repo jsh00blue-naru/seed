@@ -8,6 +8,7 @@
 import json
 import threading
 import time
+import http.client
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,7 +36,7 @@ def urllib_http(method, url, headers, body, timeout=20):
             status, raw = r.status, r.read()
     except urllib.error.HTTPError as e:
         status, raw = e.code, e.read()
-    except (urllib.error.URLError, TimeoutError, OSError) as e:
+    except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as e:  # IncompleteRead 등 12-01
         raise TransportError(type(e).__name__) from None
     try:
         return status, json.loads(raw.decode("utf-8") or "{}")

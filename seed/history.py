@@ -316,6 +316,9 @@ def main(argv=None):
             except (MeritzError, TransportError) as e:
                 x.note(f"{s} {it[0]}", e)
                 return  # 다음 실행에서 다시
+            except Exception as e:  # 12-01: 예상 못 한 오류 한 종목 때문에 전체가 멈추지 않게
+                x.note(f"{s} {it[0]} {type(e).__name__}", e)
+                return
             tab = Multi(t) if isinstance(t, list) else t
             if len(tab):
                 x.save(s, fname, tab)
