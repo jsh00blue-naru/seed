@@ -103,14 +103,9 @@ class Data:
         self.disc_kr = []
         for f in glob.glob(os.path.join(data, "07_공시/KR/*/*_공시.csv")):
             self.disc_kr += read(f)
-        names = sorted(self.ents, key=len, reverse=True)
-        kr_names = [n for n in names if self.ents[n][0] != "US"]
-        us_names = [n for n in names if self.ents[n][0] == "US"]
-        parts = []
-        if kr_names:
-            parts.append("(?P<k>" + "|".join(map(re.escape, kr_names)) + ")")
-        if us_names:
-            parts.append(r"(?<![A-Za-z0-9.])(?P<u>" + "|".join(map(re.escape, us_names)) + r")(?![A-Za-z0-9])")
+        names = sorted(self.ents, key=len, reverse=True)  # 긴 이름 먼저: 'SKHY' 가 'SK' 보다, 'SK하이닉스' 가 'SK' 보다 먼저
+        parts = [(r"(?<![A-Za-z0-9.])" + re.escape(n) + r"(?![A-Za-z0-9])") if self.ents[n][0] == "US" else re.escape(n)
+                 for n in names]
         self.rx = re.compile("|".join(parts)) if parts else None
 
 
@@ -158,10 +153,10 @@ def check(text, D):
         win = re.split(r"[;—]|\.\s|\s[·/]\s|와 |과 |및 |, 이어", win)[0]
         if kind == "US" and not re.match(r"\s*\(?\s*[+\-−]?\d", win):
             continue  # 미국 티커는 바로 뒤에 숫자가 올 때만(일반 영어 단어와 구분)
-        win = re.sub(r"\d+\s*위", "", win)          # 순위
+        win = re.sub(r"[\d,]+\s*위", "", win)        # 순위
         win = re.sub(r"\d+(\.\d+)?(\s*~\s*\d+(\.\d+)?)?\s*배", "", win)  # 배수
         win = re.sub(r"\d{1,2}-\d{1,2}", "", win)   # 날짜
-        win = re.sub(r"\d+\s*(종목|개|일|건)", "", win)
+        win = re.sub(r"[\d,]+\s*(종목|개|일|건)", "", win)
         for nm in re.finditer(NUM + r"\s*(%|억|백만\$)?", win):
             x, unit = num(nm.group(0).rstrip("%억백만$ ")), (nm.group(1) or "")
             if x is None:
