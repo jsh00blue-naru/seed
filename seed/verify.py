@@ -155,6 +155,8 @@ def check(text, D):
         if kind == "US" and not re.match(r"\s*\(?\s*[+\-−]?\d", win):
             continue  # 미국 티커는 바로 뒤에 숫자가 올 때만(일반 영어 단어와 구분)
         win = re.sub(r"[\d,]+\s*위", "", win)        # 순위
+        win = re.sub(r"\d+(\.\d+)?\s*점", "", win)  # 12-01 자동 후보 점수(4점·5점)는 값이 아님
+        win = re.sub(r"\b\d+-[A-Z]\b", "", win)    # 12-01 공시 서식 이름(6-K·8-K)
         win = re.sub(r"\d+(\.\d+)?(\s*~\s*\d+(\.\d+)?)?\s*배", "", win)  # 배수
         win = re.sub(r"\d{1,2}-\d{1,2}", "", win)   # 날짜
         win = re.sub(r"[\d,]+\s*(종목|개|일|건)", "", win)

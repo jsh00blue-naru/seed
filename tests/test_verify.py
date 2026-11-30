@@ -27,3 +27,13 @@ def test_verify(tmp_path):
     assert "코스피" not in ws and "28.7" not in ws
     assert any("101000" in c for s, c, _ in disc if s == "틀림")
     assert any("삼성전자 +4.73%" in c for c, _ in basis)
+
+
+def test_verify_score_and_form_names_not_unknown(tmp_path):
+    """12-01: '삼성전자 | 005930 | 편입 | 5점 양매수' 의 점수·'6-K' 같은 서식 이름은 값이 아님 → 확인 못 함에 안 올라감"""
+    _data(str(tmp_path))
+    D = v.Data(str(tmp_path))
+    text = "| 국내 | 삼성전자 | 005930 | 편입 | 나루 | 5점 양매수 +4.79% |\n삼성전자 6-K 제출\n"
+    ok, wrong, unknown, disc, basis = v.check(text, D)
+    assert not unknown and not wrong
+    assert any("삼성전자 +4.79%" in c for c, _ in ok)
