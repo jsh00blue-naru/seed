@@ -45,9 +45,23 @@ def table(title, head, rows, note=""):
         return out + ["(없음)", ""]
     out.append("| " + " | ".join(head) + " |")
     out.append("|" + "---|" * len(head))
+    signed = [bool(SIGN_COL.search(h)) for h in head]
     for r in rows:
-        out.append("| " + " | ".join(str(x).replace("|", "/") for x in r) + " |")
+        out.append("| " + " | ".join((sign(x) if i < len(signed) and signed[i] else str(x)).replace("|", "/")
+                                     for i, x in enumerate(r)) + " |")
     return out + [""]
+
+
+# 색이 없으니 오름·늘어남은 +, 내림·줄어듦은 − 를 꼭 붙인다(사용자 2026-11-30): 머리글에 이런 말이 있는 칸
+SIGN_COL = re.compile(r"%|순매수|순매도|변화|대비|등락")
+
+
+def sign(x):
+    """'4.79' → '+4.79', '-3' → '-3', '0' → '0', 숫자 아니면 그대로"""
+    t = str(x).strip()
+    if not t or t[0] in "+-−" or not re.match(r"^\d[\d,]*(\.\d+)?$", t):
+        return t
+    return t if float(t.replace(",", "")) == 0 else "+" + t
 
 
 def kr(out, day, prev=None):
@@ -136,7 +150,7 @@ def kr(out, day, prev=None):
             f_ = {r.get("단축종목코드"): r for r in per if r.get("구분") == f"외국인·{n}일·순매수"}
             g_ = {r.get("단축종목코드"): r for r in per if r.get("구분") == f"기관합계·{n}일·순매수"}
             both = [c for c in f_ if c in g_]
-            L += table(f"외국인·기관 {n}일 동시 순매수 (두 상위 목록 교집합)", ["종목", "코드", "외국인", "기관"],
+            L += table(f"외국인·기관 {n}일 동시 순매수 (두 상위 목록 교집합)", ["종목", "코드", "외국인 순매수", "기관 순매수"],
                        [[f_[c].get("한글종목명"), c, f_[c].get("순매수거래대금"), g_[c].get("순매수거래대금")] for c in both[:15]])
 
     # 거래량 급증 + 최근 7일 공시
