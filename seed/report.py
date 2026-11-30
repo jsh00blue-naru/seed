@@ -66,6 +66,7 @@ def templates(day):
                        "seed자료/09_요약 의 가장 최근 국내·미국 요약 맨 위 '한눈에(자동)'와 그 아래 표를 그대로 쓰세요. "
                        "가람 보고서의 숫자는 07:52 GitHub '자동검증'이 원자료와 대조합니다.\n")
     t["가람_보고서"] = (f"상태: 작성 전\n\n# seed {k} 분석 보고서 — {label(day)}\n\n"
+                     "(근거 표시는 짧게: [국내요약 거래대금표]·[미국요약 지수표]·[자동검증] 처럼. 긴 파일 이름을 되풀이하지 않는다. 1절 아래 정정 상자·맨 위 '한눈에'는 GitHub 가 PDF 에 자동으로 넣으니 쓰지 않는다)\n"
                      "(가람이 '합본' 문서를 보고 정리. 합본이 없으면 같은 폴더의 벼리_분석·나루_분석·가람_분석을 직접 읽고 정리. 완료 표시 없는 메모는 '(이름) 메모 없음')\n"
                      "## 1. 한 줄 결론\n## 2. 직전 거래일 미국(날짜 적기)\n## 3. 직전 거래일 국내(날짜 적기)\n## 4. 수급(외국인·기관)\n## 5. 매크로\n"
                      "## 6. 주요 공시\n## 7. 주목 종목 — 누가, 왜, 근거(파일·열)\n## 8. 위험·반대 의견·의견이 갈린 점·미검증\n"
@@ -103,7 +104,7 @@ def body(text):
     for i, ln in enumerate(text.strip().splitlines()):
         if i < 3 and re.match(r"\s*상태\s*[:：]", ln):
             continue
-        if re.match(r"\s*\((이 안내|가람이 '합본'|가람_보고서의 숫자|같은 폴더 '자동검증')", ln):
+        if re.match(r"\s*\((이 안내|가람이 '합본'|가람_보고서의 숫자|같은 폴더 '자동검증'|근거 표시는 짧게)", ln):
             continue
         out.append(ln)
     return "\n".join(out).strip()
@@ -139,6 +140,7 @@ td, th { border: 1px solid #ccc; padding: 2pt 4pt; } th { background: #f2f2f2; }
 .box { border: 1px solid #ddd; background: #fafafa; padding: 6pt 8pt; margin: 6pt 0; }
 .foot { margin-top: 14pt; font-size: 8pt; color: #666; border-top: 1px solid #ddd; padding-top: 4pt; }
 .page { page-break-before: always; }
+.fix { border-color: #c33; background: #fff6f6; }
 """
 
 
@@ -158,6 +160,42 @@ def summary_tables(summary_md, keep=("지수",)):
     return "\n".join(out)
 
 
+def tidy(text):
+    """구글 문서 내보내기 흔적 정리: '* - 문장'·'  - \\- 문장' 같은 겹친 글머리표, '\\#' '\\-' '\\&' 이스케이프, 굵게 감싼 제목."""
+    out = []
+    for ln in text.splitlines():
+        ln = re.sub(r"\\([#\-&*_\[\]~>.()])", r"\1", ln)
+        ln = re.sub(r"^\*\*(#+\s.*?)\*\*\s*$", r"\1", ln.strip()) if ln.strip().startswith("**#") else ln
+        m = re.match(r"^(\s*)([*\-•]\s+)+(.*)$", ln)
+        if m:
+            ln = m.group(1) + "- " + m.group(3)
+        out.append(ln)
+    return "\n".join(out)
+
+
+def section(text, pat):
+    """'## ...pat...' 제목부터 다음 '## ' 전까지"""
+    m = re.search(r"^#+\s*[^\n]*(" + pat + r")[^\n]*\n(.*?)(?=^#+\s|\Z)", text, re.M | re.S)
+    return m.group(2).strip() if m else ""
+
+
+def corrections(d):
+    """정정 상자: 자동검증 '틀림' + 나루 검증 '틀림/정정' 절"""
+    items = []
+    auto = read(d, "자동검증")
+    a = section(auto, "틀림")
+    if a:
+        items += [f"{ln} <span class='meta'>(자동 대조)</span>" for ln in a.splitlines() if ln.startswith("- ")]
+    chk = tidy(body(read(d, "나루_검증")))
+    n = section(chk, "틀림|정정")
+    if n:
+        for ln in n.splitlines():
+            ln = ln.strip()
+            if re.match(r"^(\d+\.|-)\s", ln):
+                items.append(re.sub(r"^(\d+\.|-)\s*", "- ", ln) + " <span class='meta'>(나루)</span>")
+    return items
+
+
 def build_html(day, trial, edition, d, summaries):
     k = kind_of(day) or "매일"
     rep, chk, mer = read(d, "가람_보고서"), read(d, "나루_검증"), read(d, "합본")
@@ -167,21 +205,44 @@ def build_html(day, trial, edition, d, summaries):
     h = [f"<html><head><meta charset='utf-8'><style>{CSS}</style></head><body>",
          f"<h1>seed {k} 분석 보고서 — {label(day)}</h1>",
          f"<div class='meta'>{'<span class=tag>시범</span> ' if trial else ''}판본 {edition} · 데이터: {dates} · "
-         f"작성: 벼리·나루·가람 · 정리: 가람 · 검증: GitHub 자동 대조 + 나루</div>"]
+         f"작성: 나루·가람(+토 벼리) · 정리: 가람 · 숫자: GitHub 자동 · 검증: 자동 대조 + 나루</div>"]
+    # 1페이지 맨 위: 국내·미국 '한눈에(자동)' — 지수·시장 폭·쏠림·수급·매크로
+    glance = [summary_tables(x, keep=("한눈에",)) for x in summaries.get("md", []) if x]
+    glance = [g.replace("## 한눈에 (자동)", "") .strip() for g in glance if g.strip()]
+    if glance:
+        names = list(summaries.get("dates", {}).keys())
+        h.append("<div class='box'><b>한눈에 (GitHub 자동)</b>")
+        for i, g in enumerate(glance):
+            h.append(f"<h3>{html.escape(names[i]) if i < len(names) else ''}</h3>" + md(g))
+        h.append("</div>")
+    fix = corrections(d)
     if has_content(rep):
-        h.append(md(re.sub(r"^#\s.*\n", "", body(rep), count=1)))
+        r = tidy(re.sub(r"^#\s.*\n", "", body(rep), count=1))
+        # 정정 상자는 '1. 한 줄 결론' 바로 뒤(두 번째 절 앞)에
+        m = re.search(r"^#+\s*2\.", r, re.M)
+        box = ("<div class='box fix'><b>정정 사항 — 아래 본문보다 이것이 맞습니다</b>" + md("\n".join(fix)) + "</div>") if fix else ""
+        if m and box:
+            h.append(md(r[:m.start()]) + box + md(r[m.start():]))
+        else:
+            h.append(box + md(r))
     else:
-        h.append("<div class='box'><b>가람 정리 없음</b> — 아래 합본(세 메모)으로 대신합니다.</div>")
-        h.append(md(body(mer)) if mer.strip() else "<p>합본도 없음.</p>")
+        h.append("<div class='box'><b>가람 정리 없음</b> — 아래 합본(메모)으로 대신합니다.</div>")
+        h.append(md(tidy(body(mer))) if mer.strip() else "<p>합본도 없음.</p>")
+    # 검증: 요약만(전문은 드라이브)
     auto = read(d, "자동검증")
-    if auto.strip():
-        h.append(md(auto))
-    h.append("<h2>나루 검증</h2>")
-    h.append(md(re.sub(r"^#\s.*\n", "", body(chk), count=1)) if has_content(chk) else "<p>검증 미완료 — 위 수치는 검증되지 않았습니다.</p>")
-    snip = "\n\n".join(summary_tables(s) for s in summaries.get("md", []) if s)
-    if snip.strip():
-        h.append("<h2>부록 — 지수(09_요약)</h2>" + md(snip))
-    h.append(f"<h2>작성 상태</h2><table><tr><th>문서</th><th>상태</th></tr>{rows}</table>")
+    h.append("<h2>검증 요약</h2>")
+    head = next((ln for ln in auto.splitlines() if ln.startswith("대조 ")), "")
+    h.append(md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 없음"))
+    c = tidy(body(chk))
+    if has_content(chk):
+        un = section(c, "미검증|확인 못")
+        h.append(md("- 나루 검증: 완료 — 정정 사항은 위 상자에. " + (f"미검증 {len([x for x in un.splitlines() if x.strip().startswith(('-', '1', '2', '3', '4', '5'))])}건" if un else "")))
+        if un:
+            h.append(md("\n".join(un.splitlines()[:6])))
+    else:
+        h.append("<p>나루 검증 미완료 — 자동 대조만 거친 수치입니다.</p>")
+    h.append("<p class='meta'>검증 전문: 드라이브 10_분석/(날짜)/자동검증 · 나루_검증</p>")
+    h.append("<p class='meta'>작성 상태: " + " · ".join(f"{html.escape(n)} {html.escape(v)}" for n, v in st.items()) + "</p>")
     h.append("<div class='foot'>투자 판단은 사용자가 합니다. 이 보고서는 종목 추천이 아니라 근거와 선택지입니다. "
              "시세 자료는 메리츠증권 이용 조건상 본인 투자 목적 전용(외부 공개 금지).</div></body></html>")
     return "\n".join(h), st
