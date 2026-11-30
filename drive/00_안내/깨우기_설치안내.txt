@@ -1,0 +1,33 @@
+seed 깨우기(구글 Apps Script) 설치 — 약 10분
+
+무엇을 하나: GitHub 예약이 늦거나 빠질 때, 구글이 정해진 시각(한국 21:30 21:55 22:45 23:35 23:50 00:50 06:50 07:50 08:45 09:30)에 GitHub 의 guard 를 깨웁니다. guard 가 빠진 수집·준비·합본·발송만 다시 겁니다. 주문은 내지 않습니다.
+
+1) GitHub 토큰 만들기 (비밀번호처럼 다룸. 이 대화·파일·메일에 붙여 넣지 마세요)
+   - https://github.com/settings/personal-access-tokens/new 접속(seed 저장소 주인 계정으로 로그인)
+   - Token name: seed-wake / Expiration: 1 year(만료 전에 새로 만들어 교체)
+   - Repository access: Only select repositories ▸ seed 선택
+   - Permissions ▸ Repository permissions ▸ Actions: Read and write (나머지는 그대로)
+   - 맨 아래 Generate token ▸ 나온 github_pat_… 문자열을 복사(다시 못 봄)
+
+2) Apps Script 프로젝트 만들기
+   - https://script.google.com 접속 ▸ 왼쪽 위 '새 프로젝트'
+   - 이름을 seed-wake 로 바꾸기(위쪽 '제목 없는 프로젝트' 클릭)
+   - 가운데 코드 칸의 기존 내용을 모두 지우고, tools/apps_script/wake.gs 내용을 붙여 넣기
+     https://github.com/jsh00blue-naru/seed/blob/main/tools/apps_script/wake.gs  (Raw 버튼 ▸ 전체 복사)
+   - 저장(디스크 아이콘 또는 Ctrl+S)
+
+3) 토큰 넣기 (코드 칸이 아니라 설정 칸)
+   - 왼쪽 톱니바퀴 '프로젝트 설정' ▸ 맨 아래 '스크립트 속성' ▸ '스크립트 속성 추가'
+   - 속성: GITHUB_TOKEN / 값: 1)에서 복사한 토큰 ▸ 저장
+
+4) 연결 시험
+   - 왼쪽 '</>' 편집기로 돌아가 위쪽 함수 선택 칸에서 test ▸ '실행'
+   - 처음이면 '권한 검토' ▸ 계정 선택 ▸ '고급' ▸ 'seed-wake(안전하지 않음)로 이동' ▸ 허용
+   - 아래 '실행 로그'에 "결과 코드: 204" 가 나오면 성공(guard 를 판단만 하게 한 번 부른 것)
+
+5) 예약 걸기
+   - 함수 선택 칸에서 setup ▸ '실행' ▸ 로그에 "예약 완료" 확인
+   - 왼쪽 시계 아이콘 '트리거'에 tick / 시간 기반 / 10분마다 가 보이면 끝
+
+나중에 확인: GitHub ▸ seed ▸ Actions ▸ guard 에 정각 근처 실행이 생기면 동작 중. 실패하면 구글이 사용자 메일로 알립니다.
+토큰 만료(1년) 전에 1)을 다시 하고 3)의 값만 바꾸면 됩니다.
