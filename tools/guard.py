@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 KST = timezone(timedelta(hours=9))
 DONE = ("정상", "휴장", "경고", "진행중", "완료")
+KR_CLOSE = 15 * 60 + 40  # 이 시각 전 국내 수집 기록은 장중 값이라 끝난 것으로 안 침
 
 
 def kind_of(d):
@@ -36,10 +37,19 @@ def journal_rows(path):
         return list(csv.DictReader(f))
 
 
-def attempts(rows, job, market, day):
-    """그날(한국 날짜) 그 작업 기록 → (끝난 적 있나, 실패 횟수)"""
+def _row_min(r):
+    try:
+        return int((r.get("시각") or "")[11:13]) * 60 + int((r.get("시각") or "")[14:16])
+    except ValueError:
+        return 0
+
+
+def attempts(rows, job, market, day, after=0):
+    """그날(한국 날짜) 그 작업 기록 → (끝난 적 있나, 실패 횟수). after = 이 시각(분) 이전에 남은 '끝남' 기록은 안 침
+    (12-01: 국내 수집이 장중 10:12 에 돌아 '정상'이 남았는데, 그게 밤 수집을 끝난 것으로 보이게 함)"""
     rs = [r for r in rows if r.get("작업") == job and r.get("시장", "") == market and (r.get("시각") or "")[:10] == day]
-    return any((r.get("결과") or "").startswith(DONE) for r in rs), sum((r.get("결과") or "").startswith("실패") for r in rs)
+    done = any((r.get("결과") or "").startswith(DONE) and _row_min(r) >= after for r in rs)
+    return done, sum((r.get("결과") or "").startswith("실패") for r in rs)
 
 
 def lines(path):
@@ -58,7 +68,7 @@ def decide(now, rows, today_files, tomorrow_files, active):
 
     # 1) 국내 매일 수집: 평일 21:25 이후 ~ 23:59 (자정 넘으면 daily.py 가 날짜를 다음 날로 봐서 휴장 처리하므로 그 전에만)
     if wd <= 4 and t >= 21 * 60 + 25 and "daily.yml" not in active:
-        done, fails = attempts(rows, "매일", "KR", day)
+        done, fails = attempts(rows, "매일", "KR", day, KR_CLOSE)
         if not done and fails < 2:
             out.append(("daily.yml", {"market": "KR", "limit": "0"}))
 
@@ -75,7 +85,7 @@ def decide(now, rows, today_files, tomorrow_files, active):
     #    평일 밤이면 국내 수집이 끝난 뒤에만(안 그러면 새 요약이 없다고 휴장 처리됨)
     tm = d + timedelta(days=1)
     if t >= 23 * 60 + 30 and kind_of(tm) and not tomorrow_files and not rep_busy:
-        kr_ok = wd > 4 or (attempts(rows, "매일", "KR", day)[0] and "daily.yml" not in active and not kr_pending)
+        kr_ok = wd > 4 or (attempts(rows, "매일", "KR", day, KR_CLOSE)[0] and "daily.yml" not in active and not kr_pending)
         if kr_ok:
             out.append(("report.yml", {"mode": "prep", "date": tm.isoformat()}))
 

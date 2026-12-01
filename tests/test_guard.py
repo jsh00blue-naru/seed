@@ -55,3 +55,11 @@ def test_us_window_opens_0630():
     assert ("daily.yml", {"market": "US", "limit": "0"}) not in g.decide(T("2026-12-02T06:25"), [], ["a"], [], set())
     # 06:20 예약이 이미 돌고 있으면 겹쳐 걸지 않음
     assert g.decide(T("2026-12-02T06:33"), [], ["a"], [], {"daily.yml"}) == []
+
+
+def test_intraday_kr_row_not_done():
+    """12-01: 장중 10:12 에 남은 국내 '정상' 기록은 밤 수집을 끝난 것으로 보지 않는다"""
+    rows = [row("2026-12-01 10:12:33", "매일", "KR", "정상")]
+    assert ("daily.yml", {"market": "KR", "limit": "0"}) in g.decide(T("2026-12-01T21:47"), rows, ["a"], [], set())
+    rows2 = rows + [row("2026-12-01 21:31:00", "매일", "KR", "정상")]
+    assert ("daily.yml", {"market": "KR", "limit": "0"}) not in g.decide(T("2026-12-01T21:47"), rows2, ["a"], [], set())

@@ -239,6 +239,12 @@ def check(m, n_items, counts, test=False):
     return w
 
 
+def too_early(m, now):
+    """장이 아직 안 끝났나 — 국내 15:40(한국) 전, 미국 16:20(뉴욕) 전. 2026-12-01 10:12 에 늦게 돈 21:00 예약이 장중 값을 '정상'으로 남김"""
+    t = now.hour * 60 + now.minute
+    return t < (15 * 60 + 40 if m == "KR" else 16 * 60 + 20)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("market", choices=["KR", "US"])
@@ -259,6 +265,13 @@ def main(argv=None):
     at = datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S")
     rec = {"시각": at, "작업": "매일", "시장": m, "거래일": ymd(td) if td else "", "결과": "", "걸린초": 0,
            "호출": 0, "내용": ""}
+    if td == today and not a.force and too_early(m, datetime.now(KST if m == "KR" else NY)):
+        # 12-01: GitHub 예약이 13시간 늦게 돌아 장중(10:12)에 받아 '정상'으로 남김 → 마감 전에는 받지 않는다(수집일지에도 '장중'으로)
+        log(f"{m}: 장이 아직 안 끝나 받지 않음(오늘 {today}) — 마감 뒤에 받는다")
+        open(os.path.join(os.getcwd(), "HOLIDAY"), "w").close()
+        rec.update(결과="장중", 호출=c.calls, 내용=f"장 마감 전이라 받지 않음 {at}")
+        write_summary(rec)
+        return 0
     if td != today and not a.force:
         log(f"{m}: 휴장일이라 받지 않음")
         open(os.path.join(os.getcwd(), "HOLIDAY"), "w").close()
