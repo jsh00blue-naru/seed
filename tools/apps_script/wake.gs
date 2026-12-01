@@ -4,7 +4,7 @@
  *
  * 토큰은 이 코드에 쓰지 않는다. Apps Script ▸ 프로젝트 설정 ▸ 스크립트 속성에 GITHUB_TOKEN 으로만 둔다.
  */
-var OWNER = 'jsh00blue-naru';
+var OWNER = 'seedling-lab';
 var REPO = 'seed';
 var WORKFLOW = 'guard.yml';
 var REF = 'main';

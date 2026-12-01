@@ -13,7 +13,7 @@ seed 깨우기(구글 Apps Script) 설치 — 약 10분
    - https://script.google.com 접속 ▸ 왼쪽 위 '새 프로젝트'
    - 이름을 seed-wake 로 바꾸기(위쪽 '제목 없는 프로젝트' 클릭)
    - 가운데 코드 칸의 기존 내용을 모두 지우고, tools/apps_script/wake.gs 내용을 붙여 넣기
-     https://github.com/jsh00blue-naru/seed/blob/main/tools/apps_script/wake.gs  (Raw 버튼 ▸ 전체 복사)
+     https://github.com/seedling-lab/seed/blob/main/tools/apps_script/wake.gs  (Raw 버튼 ▸ 전체 복사)
    - 저장(디스크 아이콘 또는 Ctrl+S)
 
 3) 토큰 넣기 (코드 칸이 아니라 설정 칸)
