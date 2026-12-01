@@ -47,3 +47,11 @@ def test_active_and_sunday():
 def test_no_resend_after_logged_send():
     rows = [row("2026-12-01 06:40:00", "매일", "US", "정상"), row("2026-12-01 08:41:28", "보고서발송", "", "실패")]
     assert g.decide(T("2026-12-01T09:27"), rows, ["합본"], [], set()) == []
+
+
+def test_us_window_opens_0630():
+    """12-01: 미국 수집 구조는 06:30부터(전엔 06:45라 06:58 에야 시작 → 요약이 07:37 에 나옴)"""
+    assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-02T06:33"), [], ["a"], [], set())
+    assert ("daily.yml", {"market": "US", "limit": "0"}) not in g.decide(T("2026-12-02T06:25"), [], ["a"], [], set())
+    # 06:20 예약이 이미 돌고 있으면 겹쳐 걸지 않음
+    assert g.decide(T("2026-12-02T06:33"), [], ["a"], [], {"daily.yml"}) == []

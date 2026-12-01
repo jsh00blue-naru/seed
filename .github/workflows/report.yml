@@ -1,7 +1,7 @@
 name: report
 # 매일·주간 분석 보고서 (M-004). 평일에 새 요약이 없으면(휴장) 준비를 건너뛰어 그날 보고서 없음. 한국 시각:
 #   준비: 전날 밤 23:11(일~금) — 다음 날 날짜 폴더·빈 문서를 미리 만든다(아침 예약 지연에 안전).
-#   평일  07:36 합본(PDF 기록용) · 08:24 PDF·지메일 발송
+#   평일  07:36 합본(PDF 기록용, 보고서가 완료면 자동검증 문서도) · 08:24 PDF·지메일 발송
 #   토요일 08:06 합본 · 08:59 발송 (주간 보고서)
 # AI 셋은 각자 예약으로 날짜 폴더의 자기 문서에만 쓴다. 이 작업은 메리츠를 쓰지 않는다.
 on:
@@ -94,13 +94,15 @@ jobs:
           python3 -m seed.report merge --dir work --date "${{ steps.pick.outputs.date }}"
           rclone copy work/new "${{ steps.pick.outputs.dir }}" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: 자동 숫자 검증 — 가람 보고서를 원자료와 대조해 '자동검증' 문서로
-        if: steps.pick.outputs.mode == 'verify' || steps.pick.outputs.mode == 'send'
+        if: steps.pick.outputs.mode == 'verify' || steps.pick.outputs.mode == 'send' || steps.pick.outputs.mode == 'merge'
         run: |
           mkdir -p work
           rclone copy "${{ steps.pick.outputs.dir }}" work --drive-export-formats txt --include "가람_보고서*" || true
           if [ ! -s work/가람_보고서.txt ]; then echo "가람 보고서 없음 — 건너뜀"; exit 0; fi
           tools/verify_data.sh vdata
           python3 -m seed.verify --report work/가람_보고서.txt --data vdata --out work/자동검증.md
+          # 12-01: 합본(guard 구조 포함) 때도 돌리되, 보고서가 '상태: 완료'가 아니면 문서는 아직 만들지 않는다(빈 대조가 굳어 버리지 않게)
+          if ! head -1 work/가람_보고서.txt | grep -q '상태: 완료'; then echo "보고서 미완료 — 자동검증 문서는 완료 뒤에"; exit 0; fi
           # 드라이브 문서는 한 번만 만든다(구글 문서 덮어쓰기는 중복이 생길 수 있음). PDF 는 발송 때 새로 대조한 결과를 쓴다.
           if rclone lsf "${{ steps.pick.outputs.dir }}" 2>/dev/null | grep -q '^자동검증'; then echo "자동검증 문서 이미 있음"; exit 0; fi
           mkdir -p vnew && cp work/자동검증.md vnew/자동검증.txt

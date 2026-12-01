@@ -62,8 +62,8 @@ def decide(now, rows, today_files, tomorrow_files, active):
         if not done and fails < 2:
             out.append(("daily.yml", {"market": "KR", "limit": "0"}))
 
-    # 2) 미국 매일 수집: 화~토(뉴욕 월~금 장 다음 날) 06:45 ~ 13:30 (뉴욕 날짜가 바뀌기 전)
-    if 1 <= wd <= 5 and 6 * 60 + 45 <= t <= 13 * 60 + 30 and "daily.yml" not in active:
+    # 2) 미국 매일 수집: 화~토(뉴욕 월~금 장 다음 날) 06:30 ~ 13:30 (뉴욕 날짜가 바뀌기 전). 12-01: 06:45→06:30(06:58 에야 구조돼 요약이 07:37 에 나옴)
+    if 1 <= wd <= 5 and 6 * 60 + 30 <= t <= 13 * 60 + 30 and "daily.yml" not in active:
         done, fails = attempts(rows, "매일", "US", day)
         if not done and fails < 2:
             out.append(("daily.yml", {"market": "US", "limit": "0"}))
