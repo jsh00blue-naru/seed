@@ -1,0 +1,22 @@
+name: drive-size
+# 드라이브 seed자료 폴더별 용량 확인 (손으로 돌림, 읽기만 함)
+on: workflow_dispatch
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: rclone 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          curl -fsSL https://rclone.org/install.sh | sudo bash >/dev/null
+          mkdir -p ~/.config/rclone
+          printf '%s\n' "$RCLONE_CONF" > ~/.config/rclone/rclone.conf
+      - name: 폴더별 용량
+        run: |
+          R="seed:seed자료"
+          echo "== 전체"; rclone size --fast-list "$R"
+          for d in $(rclone lsf --dirs-only "$R" | sed 's#/$##'); do
+            echo "== $d"; rclone size --fast-list "$R/$d"
+          done
