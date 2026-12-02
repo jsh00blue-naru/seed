@@ -395,7 +395,7 @@ def analyze(market, panel, date, log_path, out_md, names=None):
             L.append("| " + " | ".join(row) + " |")
     else:
         L.append("통과한 신호가 없어 순위 없음.")
-    L += ["", f"유동성: 20일 평균 거래대금 ≥ {'10억원' if market == 'KR' else '1,000만 달러'}, 가격 ≥ {'1,000원' if market == 'KR' else '5달러'}. "
+    L += ["", f"유동성: 20일 평균 거래대금 ≥ {'10억원' if market == 'KR' else '1,000만 달러'}, 가격 ≥ {'1,000원' if market == 'KR' else '5달러'}. ",
           ("외국인20·기관20 = 20일 순매수금액 ÷ 20일 거래대금." if market == "KR" else ""), ""]
 
 
@@ -452,14 +452,17 @@ def analyze(market, panel, date, log_path, out_md, names=None):
         L.append("아직 없음(오늘부터 쌓임).")
     L.append("")
 
+    log = log[log["date"] != d]   # 같은 날 다시 돌리면 그날 추천은 새것으로
+    parts = [log]
     if len(picks):
-        log = log[log["date"] != d]   # 같은 날 다시 돌리면 그날 추천은 새것으로
-        add = pd.DataFrame({"date": d, "code": picks.index, "rank": range(1, len(picks) + 1),
-                            "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1), "kind": "pick"})
-        ex = pd.DataFrame({"date": d, "code": [x[0] for x in exits], "close": [C[x[0]].iloc[-1] for x in exits], "kind": "exit"})
-        log = pd.concat([log, add, ex], ignore_index=True)
-        if log_path:
-            log.to_csv(log_path, index=False)
+        parts.append(pd.DataFrame({"date": d, "code": picks.index, "rank": range(1, len(picks) + 1),
+                                   "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1), "kind": "pick"}))
+    if exits:
+        parts.append(pd.DataFrame({"date": d, "code": [x[0] for x in exits], "close": [C[x[0]].iloc[-1] for x in exits], "kind": "exit"}))
+    if len(parts) > 1 or d in set(log["date"]):
+        log = pd.concat(parts, ignore_index=True)
+    if log_path and len(parts) > 1:
+        log.to_csv(log_path, index=False)
     with open(out_md, "w", encoding="utf-8") as fh:
         fh.write("\n".join(L) + "\n")
     print(f"분석 {market}: 자료 {d} · 신호 {keys} · 상위 {len(picks)}")
