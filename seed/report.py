@@ -358,6 +358,7 @@ def main(argv=None):
     ap.add_argument("--preview", action="store_true", help="PDF 맨 위에 '미리보기' 표시")
     ap.add_argument("--prev", default="", help="직전 발송완료.txt(빈 칸 연속 감시)")
     ap.add_argument("--quant", default="", help="12_퀀트 수치 md 파일들(쉼표) — 주면 수치만 보고서")
+    ap.add_argument("--force", action="store_true", help="발송완료 기록이 있어도 다시 보냄")
     a = ap.parse_args(argv)
     d = a.dir
     os.makedirs(d, exist_ok=True)
@@ -387,7 +388,7 @@ def main(argv=None):
         return 0
 
     # send / sample
-    if os.path.exists(os.path.join(d, "발송완료.txt")) and a.mode == "send":
+    if os.path.exists(os.path.join(d, "발송완료.txt")) and a.mode == "send" and not a.force:
         print("이미 보냄 — 중복 발송 안 함")
         return 0
     sm = [open(x, encoding="utf-8").read() for x in a.summaries.split(",") if x and os.path.exists(x)]
