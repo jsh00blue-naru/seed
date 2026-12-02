@@ -304,6 +304,8 @@ def track(log, C, market, today):
     """지난 추천의 실제 결과: 추천일 종가 → 오늘 종가, 같은 기간 전체(유동성 통과) 평균과 비교"""
     if log is None or log.empty:
         return []
+    if "kind" in log:
+        log = log[log["kind"].fillna("pick") == "pick"]
     last = C.index[-1]
     out = []
     for d, g in log.groupby("date"):
@@ -317,6 +319,40 @@ def track(log, C, market, today):
         n_days = C.index.get_loc(last) - C.index.get_loc(d)
         out.append((d, n_days, len(mine), mine.mean() * 100, r.mean() * 100, (mine > 0).mean() * 100))
     return sorted(out, reverse=True)
+
+
+def holdings(log, C, sc, d, picks):
+    """보유 장부를 기록에서 되살린다. 진입=상위 20 첫 등장, 청산=20거래일 경과 또는 상위 20% 밖."""
+    held = {}
+    prior = log[log["date"] < d].copy()
+    if "kind" not in prior:
+        prior["kind"] = "pick"
+    prior["kind"] = prior["kind"].fillna("pick")
+    for _, r in prior.sort_values("date", kind="stable").iterrows():
+        c = str(r["code"])
+        if r["kind"] == "exit":
+            held.pop(c, None)
+        else:
+            held.setdefault(c, r["date"])
+    cut = sc.quantile(0.8) if len(sc) else np.nan
+    pos = {x: i for i, x in enumerate(C.index)}
+    last = len(C.index) - 1
+    out = []
+    for c, ed in held.items():
+        n = last - pos[ed] if ed in pos else H
+        why = ""
+        if c not in sc.index:
+            why = "유동성 탈락"
+        elif n >= H:
+            why = f"{H}거래일 경과"
+        elif sc[c] < cut:
+            why = "상위 20% 밖"
+        ret = (C[c].iloc[-1] / C[c].loc[ed] - 1) * 100 if c in C and ed in pos and np.isfinite(C[c].loc[ed]) else np.nan
+        out.append((c, ed, n, ret, why))
+    exits = [x for x in out if x[4]]
+    keep = [x for x in out if not x[4]]
+    new = [c for c in picks.index if c not in held]
+    return new, exits, keep
 
 
 def analyze(market, panel, date, log_path, out_md, names=None):
@@ -340,6 +376,7 @@ def analyze(market, panel, date, log_path, out_md, names=None):
     names = names or {}
     kn = "국내" if market == "KR" else "미국"
     L = [f"# {kn} 수치 보고 — 자료 {d}", ""]
+    log = pd.read_csv(log_path, dtype={"code": str}) if log_path and os.path.exists(log_path) else pd.DataFrame(columns=["date", "code"])
 
     # 1. 오늘 순위
     L += [f"## 1. 오늘 상위 {PICKS} (점수: {', '.join(NAME[k] for k in keys) or '쓸 신호 없음'}{' — 검증 기준 미달, 약한 신호' if weak else ''})", ""]
@@ -361,8 +398,26 @@ def analyze(market, panel, date, log_path, out_md, names=None):
     L += ["", f"유동성: 20일 평균 거래대금 ≥ {'10억원' if market == 'KR' else '1,000만 달러'}, 가격 ≥ {'1,000원' if market == 'KR' else '5달러'}. "
           ("외국인20·기관20 = 20일 순매수금액 ÷ 20일 거래대금." if market == "KR" else ""), ""]
 
-    # 2. 신호 성적
-    L += [f"## 2. 신호 성적 — 과거 검증 ({E.index[0]}~{E.index[-1]}, {H}거래일마다, 상위 {int(TOP * 100)}% − 전체 평균)", "",
+
+    # 2. 진입 / 청산
+    new, exits, keep = holdings(log, C, sc, d, sc.head(PICKS))
+    dec = 0 if market == "KR" else 2
+    L += [f"## 2. 신규 진입 / 청산 — 진입=상위 {PICKS} 첫 등장, 청산={H}거래일 경과 또는 상위 20% 밖", ""]
+    L += [f"보유 유지 {len(keep)} · 신규 진입 {len(new)} · 청산 {len(exits)}", ""]
+    if new:
+        L += ["| 신규 진입 | 종목 | 코드 | 종가 | 순위 |", "|---|---|---|---|---|"]
+        rk = {c: i for i, c in enumerate(sc.head(PICKS).index, 1)}
+        for c in new:
+            L.append(f"| ▲ | {names.get(c, c)} | {c} | {C[c].iloc[-1]:,.{dec}f} | {rk[c]} |")
+        L.append("")
+    if exits:
+        L += ["| 청산 대상 | 종목 | 코드 | 진입일 | 보유 | 진입 후 | 사유 |", "|---|---|---|---|---|---|---|"]
+        for c, ed, n, ret, why in sorted(exits, key=lambda x: -x[2]):
+            L.append(f"| ▼ | {names.get(c, c)} | {c} | {ed} | {n}일 | {sg(ret)} | {why} |")
+        L.append("")
+
+    # 3. 신호 성적
+    L += [f"## 3. 신호 성적 — 과거 검증 ({E.index[0]}~{E.index[-1]}, {H}거래일마다, 상위 {int(TOP * 100)}% − 전체 평균)", "",
           "| 신호 | 사용 | 횟수 | 평균 초과 | 이긴 비율 | t | 최근 1년 | 최근 3년 |", "|---|---|---|---|---|---|---|---|"]
     for k in E:
         s, s1, s3 = stats(E[k]), stats(E[k].iloc[-13:]), stats(E[k].iloc[-38:])
@@ -370,14 +425,14 @@ def analyze(market, panel, date, log_path, out_md, names=None):
                  f"{sg(s1['mean'], 2)} | {sg(s3['mean'], 2)} |")
     L += ["", f"사용 = 평균 초과>0 이고 t>1.5 (과거 {MIN_PERIODS}회 이상). t 가 2 이상이면 우연일 가능성 낮음.", ""]
 
-    # 3. 복합 점수 성적
+    # 4. 복합 점수 성적
     w = wf.dropna(subset=["top"])
     if len(w):
         exc = w["top"] - w["all"]
         cum_t, cum_a = (1 + w["top"] / 100).prod(), (1 + w["all"] / 100).prod()
         yrs = len(w) * H / 250
         s = stats(exc / 100)
-        L += [f"## 3. 복합 점수 성적 — 앞날 안 보고 그때그때 신호 선택, 비용 {COST}% 차감", "",
+        L += [f"## 4. 복합 점수 성적 — 앞날 안 보고 그때그때 신호 선택, 비용 {COST}% 차감", "",
               "| 항목 | 복합 상위 10% | 전체 평균 |", "|---|---|---|",
               f"| 기간 | {w.index[0]}~{w.index[-1]} ({len(w)}회) | |",
               f"| 연 환산 | {sg((cum_t ** (1 / yrs) - 1) * 100)} | {sg((cum_a ** (1 / yrs) - 1) * 100)} |",
@@ -386,10 +441,9 @@ def analyze(market, panel, date, log_path, out_md, names=None):
               f"| 최악 1회 | {sg(w['top'].min())} | {sg(w['all'].min())} |",
               f"| 최근 1년 초과 | {sg(exc.iloc[-13:].mean(), 2)}/회 | |", ""]
 
-    # 4. 실전 기록
-    log = pd.read_csv(log_path, dtype={"code": str}) if log_path and os.path.exists(log_path) else pd.DataFrame(columns=["date", "code"])
+    # 5. 실전 기록
     tr = track(log, C, market, d)
-    L += ["## 4. 실전 기록 — 지난 추천 상위 20 의 실제 결과(오늘 종가 기준)", ""]
+    L += ["## 5. 실전 기록 — 지난 추천 상위 20 의 실제 결과(오늘 종가 기준)", ""]
     if tr:
         L += ["| 추천일 | 지난 거래일 | 종목 수 | 추천 평균 | 전체 평균 | 차이 | 오른 비율 |", "|---|---|---|---|---|---|---|"]
         for dd, n, m, a, b, h in tr[:15]:
@@ -401,8 +455,9 @@ def analyze(market, panel, date, log_path, out_md, names=None):
     if len(picks):
         log = log[log["date"] != d]   # 같은 날 다시 돌리면 그날 추천은 새것으로
         add = pd.DataFrame({"date": d, "code": picks.index, "rank": range(1, len(picks) + 1),
-                            "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1)})
-        log = pd.concat([log, add], ignore_index=True)
+                            "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1), "kind": "pick"})
+        ex = pd.DataFrame({"date": d, "code": [x[0] for x in exits], "close": [C[x[0]].iloc[-1] for x in exits], "kind": "exit"})
+        log = pd.concat([log, add, ex], ignore_index=True)
         if log_path:
             log.to_csv(log_path, index=False)
     with open(out_md, "w", encoding="utf-8") as fh:
