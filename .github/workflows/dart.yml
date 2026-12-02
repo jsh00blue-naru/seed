@@ -1,18 +1,20 @@
 name: dart
 # 공시(DART) 과거분 받기 — 메리츠와 상관없어 history 와 따로 돈다(12-02).
 # 12-02: history 안에서는 순서대로 한 번에 약 5달(40분)뿐이라 18일쯤 걸림 → 전용 실행, 달 3개 동시, 호출 간격은 전체가 함께 지킴.
-# DART 하루 한도 약 2만 호출: 한 번 7천 × 하루 2번 + 매일 수집 약 50 → 안전.
+# DART 하루 한도 약 2만 호출(공식 개발가이드: 20,000건 이상이면 오류 020): 한 번 6천 × 하루 3번 + 매일 수집 약 50 = 약 18,050 → 안전. 12-02 밤: 2번(7천)에서 3번으로 늘림.
+#   02:20 · 14:20 · 18:20 KST
 # 다 받으면(남은 달 0) 이 예약을 스스로 끈다. history.yml 의 DART 단계는 뺐다.
 #   02:20 KST = 17:20 UTC / 14:20 KST = 05:20 UTC
 on:
   schedule:
     - cron: "20 17 * * *"
     - cron: "20 5 * * *"
+    - cron: "20 9 * * *"
   workflow_dispatch:
     inputs:
       max_calls:
         description: "한 번에 쓸 호출 수"
-        default: "7000"
+        default: "6000"
       budget:
         description: "시간 예산(분) — 지나면 새 달은 시작 안 함"
         default: "120"
@@ -46,7 +48,7 @@ jobs:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
         run: |
           python3 -m seed.dart backfill --out dart_out \
-            --max-calls "${{ inputs.max_calls || '7000' }}" --budget-min "${{ inputs.budget || '120' }}" --workers "${{ inputs.workers || '3' }}"
+            --max-calls "${{ inputs.max_calls || '6000' }}" --budget-min "${{ inputs.budget || '120' }}" --workers "${{ inputs.workers || '3' }}"
       - name: 드라이브에 올리기
         if: always()
         run: |
