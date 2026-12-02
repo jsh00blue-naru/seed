@@ -359,7 +359,7 @@ def analyze(market, panel, date, log_path, out_md, names=None):
     else:
         L.append("통과한 신호가 없어 순위 없음.")
     L += ["", f"유동성: 20일 평균 거래대금 ≥ {'10억원' if market == 'KR' else '1,000만 달러'}, 가격 ≥ {'1,000원' if market == 'KR' else '5달러'}. "
-          f"외국인20·기관20 = 20일 순매수금액 ÷ 20일 거래대금.", ""]
+          ("외국인20·기관20 = 20일 순매수금액 ÷ 20일 거래대금." if market == "KR" else ""), ""]
 
     # 2. 신호 성적
     L += [f"## 2. 신호 성적 — 과거 검증 ({E.index[0]}~{E.index[-1]}, {H}거래일마다, 상위 {int(TOP * 100)}% − 전체 평균)", "",
