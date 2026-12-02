@@ -1,0 +1,443 @@
+"""수치 분석(퀀트) — 모은 자료만으로 신호를 과거 검증하고, 검증을 통과한 신호로 오늘 순위를 낸다. AI 의견 없음.
+
+패널  12_퀀트/패널_{KR|US}.parquet  — 종목×일자: 종가(수정)·거래대금·(국내)외국인·기관 순매수 수량
+  build   02_일봉 종목 파일에서 처음 한 번 만든다(quant.yml build)
+  update  매일 수집 뒤 메리츠 일봉 최근 45일을 받아 붙인다. 수정주가가 바뀐 종목(분할 등)은 옛 값을 비율로 맞춘다.
+분석  analyze — 신호마다 20거래일 간격으로 '상위 10% 의 다음 20거래일 수익 − 전체 평균'을 잰다.
+  복합 점수: 그 시점까지의 성적만 보고(앞날 안 봄) 평균 초과>0·t>1.5 인 신호만 골라 순위 평균.
+  결과: 12_퀀트/{날짜}_{국내|미국}_수치.md · 오늘 순위 · 추천기록(실제 결과 추적)
+실행: python3 -m seed.quant build KR --src 일봉폴더 --panel p.parquet
+      python3 -m seed.quant update KR --panel p.parquet
+      python3 -m seed.quant analyze KR --panel p.parquet --date 2026-12-02 --log 추천기록.csv --out out.md
+"""
+import argparse
+import glob
+import os
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
+
+import numpy as np
+import pandas as pd
+
+KST = timezone(timedelta(hours=9))
+H = 20            # 보유·검증 간격(거래일)
+TOP = 0.10        # 상위 비율
+COST = 0.3        # 한 번 사고팔기 비용(%) — 복합 점수 성적에서 뺌
+MIN_PERIODS = 24  # 복합 점수에 넣기 전 필요한 과거 검증 횟수(약 2년)
+START = {"KR": "2010-01-01", "US": "2016-01-01"}
+LIQ = {"KR": (1e9, 1000), "US": (1e7, 5)}   # 20일 평균 거래대금 하한, 가격 하한
+NAME = {"mom": "12-1개월 모멘텀", "hi52": "52주 고점 근접", "rev5": "5일 반전", "lowvol": "저변동성",
+        "frg20": "외국인 20일 순매수", "ins20": "기관 20일 순매수", "trend": "120일선 위"}
+PICKS = 20
+
+
+# ───────── 패널 만들기 ─────────
+def _num(s):
+    return pd.to_numeric(s.astype(str).str.replace(",", ""), errors="coerce")
+
+
+def read_bar_file(path, market):
+    """종목 일봉 파일 → [일자, 종가, 거래대금, 외국인, 기관] (수정주가 구간만)"""
+    want = "KRX·수정" if market == "KR" else "수정"
+    try:
+        df = pd.read_csv(path, encoding="utf-8-sig", dtype=str)
+    except Exception:
+        return None
+    if "구분" not in df.columns:
+        return None
+    df = df[df["구분"] == want]
+    if df.empty:
+        return None
+    if market == "KR":
+        out = pd.DataFrame({"date": df["일자"], "close": _num(df["주식종가"]), "value": _num(df.get("누적거래대금", pd.Series(dtype=str))),
+                            "frg": _num(df.get("외국인순매수수량", pd.Series(dtype=str))),
+                            "ins": _num(df.get("기관순매수거래량", pd.Series(dtype=str)))})
+    else:
+        c = _num(df["종가"])
+        out = pd.DataFrame({"date": df["일자"], "close": c, "value": c * _num(df["누적거래량"])})
+    out = out[out["date"] >= START[market]].dropna(subset=["close"])
+    out = out[out["close"] > 0]
+    return out.drop_duplicates("date")
+
+
+def code_of(path, market):
+    b = os.path.basename(path)[:-4]
+    return b.split("_")[0] if market == "KR" else b
+
+
+def build(market, src, panel, keep=None):
+    files = sorted(glob.glob(os.path.join(src, "*.csv")))
+    parts = []
+    for i, p in enumerate(files):
+        c = code_of(p, market)
+        if keep is not None and c not in keep:
+            continue
+        d = read_bar_file(p, market)
+        if d is not None and market == "US" and len(d):  # 미국은 최근 60일 평균 거래대금 500만 달러 이상만(1만 종목 중 대부분은 거래가 적음)
+            d = d if d.sort_values("date")["value"].tail(60).mean() >= 5e6 else None
+        if d is not None and len(d):
+            d.insert(0, "code", c)
+            parts.append(d)
+        if i % 500 == 0:
+            print(f"  {i}/{len(files)}", flush=True)
+    df = pd.concat(parts, ignore_index=True)
+    save_panel(df, panel)
+    print(f"패널 {market}: 종목 {df['code'].nunique()} · 행 {len(df):,} · {df['date'].min()}~{df['date'].max()}")
+    return df
+
+
+def save_panel(df, path):
+    df = df.copy()
+    for k in ("close", "value", "frg", "ins"):
+        if k in df:
+            df[k] = df[k].astype("float64")
+    df.sort_values(["code", "date"]).to_parquet(path, index=False)
+
+
+def load_panel(path):
+    return pd.read_parquet(path)
+
+
+# ───────── 매일 붙이기 ─────────
+def merge_recent(old, new):
+    """old·new: 한 종목의 [date, close, ...]. 겹치는 첫날 종가 비율이 다르면(수정주가 변경) old 를 비율로 맞춘다."""
+    if old is None or old.empty:
+        return new
+    if new is None or new.empty:
+        return old
+    both = old.merge(new[["date", "close"]], on="date", suffixes=("", "_n"))
+    if len(both):
+        r = both["close_n"].iloc[0] / both["close"].iloc[0]
+        if np.isfinite(r) and r > 0 and abs(r - 1) > 0.002:
+            old = old.copy()
+            old["close"] *= r
+            for k in ("frg", "ins"):
+                if k in old:
+                    old[k] /= r
+    old = old[~old["date"].isin(new["date"])]
+    return pd.concat([old, new], ignore_index=True).sort_values("date")
+
+
+def fetch_recent(client, market, item, days=45):
+    from .history import rows_of
+    code, exch = item
+    to = datetime.now(KST)
+    fr = (to - timedelta(days=days)).strftime("%Y%m%d")
+    to = to.strftime("%Y%m%d")
+    if market == "KR":
+        d = client.request("GET", "/market/v1/candles/days",
+                           {"mrkt_div_code": "J", "iscd": code, "mod_stpr_cls_code": "0", "from": fr, "to": to})
+        rows = rows_of(d)
+        out = pd.DataFrame([{"date": _d(r), "close": _f(r.get("stck_clpr")), "value": _f(r.get("acml_tr_pbmn")),
+                             "frg": _f(r.get("frgn_ntby_qty")), "ins": _f(r.get("orgn_ntby_vol"))} for r in rows])
+    else:
+        d = client.request("GET", "/market/v1/overseas/candles/days",
+                           {"mrkt_div_code": "OV", "mrkt_cls_code": exch, "iscd": code, "dely_rltm_cls_code": "0",
+                            "mod_stpr_cls_code": "0", "from": fr, "to": to})
+        rows = rows_of(d)
+        out = pd.DataFrame([{"date": _d(r), "close": _f(r.get("prpr")),
+                             "value": (_f(r.get("prpr")) or 0) * (_f(r.get("acml_vol")) or 0)} for r in rows])
+    if out.empty:
+        return out
+    out = out[(out["date"] != "") & (out["close"] > 0)].dropna(subset=["close"])
+    return out.drop_duplicates("date")
+
+
+def _d(r):
+    s = str(r.get("date") or "").strip()
+    return f"{s[:4]}-{s[4:6]}-{s[6:]}" if len(s) == 8 and s.isdigit() and s != "00000000" else ""
+
+
+def _f(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return np.nan
+
+
+def update(market, panel, threads=8, limit=0):
+    from .meritz import Meritz, MeritzError, TransportError
+    from .snapshot import targets
+    df = load_panel(panel)
+    items = targets(market)
+    if market == "KR":
+        items = [(c, "") for c, _, kind, _ in items if kind == "ST"]
+    else:  # 미국은 패널에 있는(거래가 되는) 주식만
+        have = set(df["code"].unique())
+        items = [(s, ex) for s, _, kind, ex in items if kind == "STOCK" and s in have]
+        last = df[df["date"] >= (datetime.now(KST) - timedelta(days=60)).strftime("%Y-%m-%d")]
+        liq = last.groupby("code")["value"].mean()
+        ok = set(liq[liq >= LIQ["US"][0] / 2].index)
+        items = [it for it in items if it[0] in ok]
+    if limit:
+        items = items[:limit]
+    key, sec = os.environ.get("MERITZ_APP_KEY", ""), os.environ.get("MERITZ_APP_SECRET", "")
+    c = Meritz(key, sec, os.environ.get("MERITZ_MAC") or "D6501F6181DD", min_interval=0.105)
+    t0 = time.time()
+    got, err = {}, 0
+
+    def one(it):
+        nonlocal err
+        try:
+            got[it[0]] = fetch_recent(c, market, it)
+        except (MeritzError, TransportError):
+            err += 1
+
+    with ThreadPoolExecutor(max_workers=threads) as ex:
+        list(ex.map(one, items))
+    groups = dict(tuple(df.groupby("code")))
+    for code, new in got.items():
+        if new is None or new.empty:
+            continue
+        new = new.assign(code=code)
+        groups[code] = merge_recent(groups.get(code), new)
+    out = pd.concat(groups.values(), ignore_index=True)
+    save_panel(out, panel)
+    print(f"패널 갱신 {market}: 받은 종목 {len(got)} · 오류 {err} · 마지막 일자 {out['date'].max()} · {time.time() - t0:.0f}초")
+    return out
+
+
+# ───────── 분석 ─────────
+def wide(df, col):
+    return df.pivot(index="date", columns="code", values=col).sort_index()
+
+
+def factors(df, market):
+    C = wide(df, "close")
+    V = wide(df, "value").reindex_like(C)
+    R = C.pct_change(fill_method=None)
+    f = {
+        "mom": C.shift(21) / C.shift(252) - 1,
+        "hi52": C / C.rolling(252, min_periods=200).max(),
+        "rev5": -(C / C.shift(5) - 1),
+        "lowvol": -R.rolling(60, min_periods=50).std(),
+        "trend": C / C.rolling(120, min_periods=100).mean() - 1,
+    }
+    if market == "KR" and "frg" in df:
+        Vs = V.rolling(20, min_periods=15).sum()
+        for k, col in (("frg20", "frg"), ("ins20", "ins")):
+            Q = wide(df, col).reindex_like(C)
+            Q = Q.where(~((wide(df, "frg").reindex_like(C) == 0) & (wide(df, "ins").reindex_like(C) == 0)))  # 둘 다 0 = 아직 집계 전
+            f[k] = (Q * C).rolling(20, min_periods=15).sum() / Vs
+    lo_v, lo_p = LIQ[market]
+    U = (V.rolling(20, min_periods=15).mean() >= lo_v) & (C >= lo_p)
+    fwd = C.shift(-H) / C - 1
+    return C, V, f, U, fwd
+
+
+def backtest(f, U, fwd):
+    """→ (신호별 초과수익 표[기간×신호], 기간별 전체 평균, 리밸런스 일자들)"""
+    dates = U.index
+    idx = list(range(252, len(dates) - H, H))
+    ex = {k: [] for k in f}
+    base = []
+    for i in idx:
+        d = dates[i]
+        u = U.loc[d] & fwd.loc[d].notna()
+        if u.sum() < 50:
+            ex = {k: v + [np.nan] for k, v in ex.items()}
+            base.append(np.nan)
+            continue
+        r = fwd.loc[d][u]
+        base.append(r.mean())
+        for k, F in f.items():
+            s = F.loc[d][u].dropna()
+            if len(s) < 50:
+                ex[k].append(np.nan)
+                continue
+            top = s[s >= s.quantile(1 - TOP)].index
+            ex[k].append(r[top].mean() - r.mean())
+    E = pd.DataFrame(ex, index=[dates[i] for i in idx])
+    return E, pd.Series(base, index=E.index), idx
+
+
+def stats(x):
+    x = pd.Series(x).dropna()
+    n = len(x)
+    if n < 2:
+        return {"n": n, "mean": np.nan, "hit": np.nan, "t": np.nan}
+    return {"n": n, "mean": x.mean() * 100, "hit": (x > 0).mean() * 100, "t": x.mean() / (x.std() + 1e-12) * np.sqrt(n)}
+
+
+def chosen(E_past):
+    out = []
+    for k in E_past:
+        s = stats(E_past[k])
+        if s["n"] >= MIN_PERIODS and s["mean"] > 0 and s["t"] > 1.5:
+            out.append(k)
+    return out
+
+
+def score(f, U, d, keys):
+    if not keys:
+        return pd.Series(dtype=float)
+    u = U.loc[d]
+    ranks = [f[k].loc[d][u].rank(pct=True) for k in keys]
+    return pd.concat(ranks, axis=1).mean(axis=1, skipna=False).dropna()
+
+
+def walk_forward(f, U, fwd, E):
+    """복합 점수: 그 시점까지 끝난 검증만으로 신호를 고른다(앞날 안 봄)."""
+    rows = []
+    for j, d in enumerate(E.index):
+        keys = chosen(E.iloc[:j])
+        sc = score(f, U, d, keys)
+        r = fwd.loc[d][U.loc[d]].dropna()
+        sc = sc[sc.index.isin(r.index)]
+        if len(sc) < 50:
+            rows.append((d, np.nan, np.nan, ",".join(keys)))
+            continue
+        top = sc[sc >= sc.quantile(1 - TOP)].index
+        rows.append((d, r[top].mean() * 100 - COST, r.mean() * 100, ",".join(keys)))
+    return pd.DataFrame(rows, columns=["date", "top", "all", "keys"]).set_index("date")
+
+
+def sg(x, nd=1, pct=True):
+    if x is None or not np.isfinite(x):
+        return "—"
+    return f"{'+' if x > 0 else ('−' if x < 0 else '')}{abs(x):,.{nd}f}{'%' if pct else ''}"
+
+
+def track(log, C, market, today):
+    """지난 추천의 실제 결과: 추천일 종가 → 오늘 종가, 같은 기간 전체(유동성 통과) 평균과 비교"""
+    if log is None or log.empty:
+        return []
+    last = C.index[-1]
+    out = []
+    for d, g in log.groupby("date"):
+        if d not in C.index or d >= last:
+            continue
+        p0, p1 = C.loc[d], C.loc[last]
+        r = (p1 / p0 - 1).dropna()
+        mine = r.reindex(g["code"].astype(str)).dropna()
+        if mine.empty:
+            continue
+        n_days = C.index.get_loc(last) - C.index.get_loc(d)
+        out.append((d, n_days, len(mine), mine.mean() * 100, r.mean() * 100, (mine > 0).mean() * 100))
+    return sorted(out, reverse=True)
+
+
+def analyze(market, panel, date, log_path, out_md, names=None):
+    df = load_panel(panel)
+    df = df[df["date"] >= START[market]]
+    C, V, f, U, fwd = factors(df, market)
+    E, base, _ = backtest(f, U, fwd)
+    wf = walk_forward(f, U, fwd, E)
+    keys = chosen(E)
+    weak = False
+    if not keys:  # 통과한 신호가 없으면 t 가 가장 높은 신호 하나(양수일 때만)로 — 약한 신호라고 표시
+        ts = {k: stats(E[k])["t"] for k in E}
+        best = max(ts, key=lambda k: ts[k] if np.isfinite(ts[k]) else -9)
+        if np.isfinite(ts[best]) and ts[best] > 0:
+            keys, weak = [best], True
+    d = C.index[-1]
+    sc = score(f, U, d, keys).sort_values(ascending=False)
+    names = names or {}
+    kn = "국내" if market == "KR" else "미국"
+    L = [f"# {kn} 수치 보고 — 자료 {d}", ""]
+
+    # 1. 오늘 순위
+    L += [f"## 1. 오늘 상위 {PICKS} (점수: {', '.join(NAME[k] for k in keys) or '쓸 신호 없음'}{' — 검증 기준 미달, 약한 신호' if weak else ''})", ""]
+    picks = sc.head(PICKS)
+    if len(picks):
+        cols = ["순위", "종목", "코드", "종가", "5일", "20일", "12-1M", "52주고점比"] + (["외국인20", "기관20"] if market == "KR" else []) + ["점수"]
+        L += ["| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
+        for i, (code, s) in enumerate(picks.items(), 1):
+            c = C[code]
+            row = [str(i), names.get(code, code), code, f"{c.iloc[-1]:,.{0 if market == 'KR' else 2}f}",
+                   sg((c.iloc[-1] / c.iloc[-6] - 1) * 100), sg((c.iloc[-1] / c.iloc[-21] - 1) * 100),
+                   sg(f["mom"][code].iloc[-1] * 100), sg((f["hi52"][code].iloc[-1] - 1) * 100)]
+            if market == "KR":
+                row += [sg(f["frg20"][code].iloc[-1] * 100), sg(f["ins20"][code].iloc[-1] * 100)]
+            row.append(f"{s * 100:.0f}")
+            L.append("| " + " | ".join(row) + " |")
+    else:
+        L.append("통과한 신호가 없어 순위 없음.")
+    L += ["", f"유동성: 20일 평균 거래대금 ≥ {'10억원' if market == 'KR' else '1,000만 달러'}, 가격 ≥ {'1,000원' if market == 'KR' else '5달러'}. "
+          f"외국인20·기관20 = 20일 순매수금액 ÷ 20일 거래대금.", ""]
+
+    # 2. 신호 성적
+    L += [f"## 2. 신호 성적 — 과거 검증 ({E.index[0]}~{E.index[-1]}, {H}거래일마다, 상위 {int(TOP * 100)}% − 전체 평균)", "",
+          "| 신호 | 사용 | 횟수 | 평균 초과 | 이긴 비율 | t | 최근 1년 | 최근 3년 |", "|---|---|---|---|---|---|---|---|"]
+    for k in E:
+        s, s1, s3 = stats(E[k]), stats(E[k].iloc[-13:]), stats(E[k].iloc[-38:])
+        L.append(f"| {NAME[k]} | {('△' if weak else '●') if k in keys else ''} | {s['n']} | {sg(s['mean'], 2)} | {s['hit']:.0f}% | {s['t']:.1f} | "
+                 f"{sg(s1['mean'], 2)} | {sg(s3['mean'], 2)} |")
+    L += ["", f"사용 = 평균 초과>0 이고 t>1.5 (과거 {MIN_PERIODS}회 이상). t 가 2 이상이면 우연일 가능성 낮음.", ""]
+
+    # 3. 복합 점수 성적
+    w = wf.dropna(subset=["top"])
+    if len(w):
+        exc = w["top"] - w["all"]
+        cum_t, cum_a = (1 + w["top"] / 100).prod(), (1 + w["all"] / 100).prod()
+        yrs = len(w) * H / 250
+        s = stats(exc / 100)
+        L += [f"## 3. 복합 점수 성적 — 앞날 안 보고 그때그때 신호 선택, 비용 {COST}% 차감", "",
+              "| 항목 | 복합 상위 10% | 전체 평균 |", "|---|---|---|",
+              f"| 기간 | {w.index[0]}~{w.index[-1]} ({len(w)}회) | |",
+              f"| 연 환산 | {sg((cum_t ** (1 / yrs) - 1) * 100)} | {sg((cum_a ** (1 / yrs) - 1) * 100)} |",
+              f"| 회당 평균 | {sg(w['top'].mean(), 2)} | {sg(w['all'].mean(), 2)} |",
+              f"| 초과 이긴 비율 | {s['hit']:.0f}% | |",
+              f"| 최악 1회 | {sg(w['top'].min())} | {sg(w['all'].min())} |",
+              f"| 최근 1년 초과 | {sg(exc.iloc[-13:].mean(), 2)}/회 | |", ""]
+
+    # 4. 실전 기록
+    log = pd.read_csv(log_path, dtype={"code": str}) if log_path and os.path.exists(log_path) else pd.DataFrame(columns=["date", "code"])
+    tr = track(log, C, market, d)
+    L += ["## 4. 실전 기록 — 지난 추천 상위 20 의 실제 결과(오늘 종가 기준)", ""]
+    if tr:
+        L += ["| 추천일 | 지난 거래일 | 종목 수 | 추천 평균 | 전체 평균 | 차이 | 오른 비율 |", "|---|---|---|---|---|---|---|"]
+        for dd, n, m, a, b, h in tr[:15]:
+            L.append(f"| {dd} | {n} | {m} | {sg(a)} | {sg(b)} | {sg(a - b)} | {h:.0f}% |")
+    else:
+        L.append("아직 없음(오늘부터 쌓임).")
+    L.append("")
+
+    if len(picks) and (log.empty or d not in set(log["date"])):
+        add = pd.DataFrame({"date": d, "code": picks.index, "rank": range(1, len(picks) + 1),
+                            "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1)})
+        log = pd.concat([log, add], ignore_index=True)
+        if log_path:
+            log.to_csv(log_path, index=False)
+    with open(out_md, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(L) + "\n")
+    print(f"분석 {market}: 자료 {d} · 신호 {keys} · 상위 {len(picks)}")
+    return "\n".join(L)
+
+
+def names_of(market):
+    try:
+        from .snapshot import targets
+        return {c: n for c, n, _, _ in targets(market)}
+    except Exception:
+        return {}
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument("mode", choices=["build", "update", "analyze"])
+    ap.add_argument("market", choices=["KR", "US"])
+    ap.add_argument("--src", default="")
+    ap.add_argument("--panel", required=True)
+    ap.add_argument("--date", default=datetime.now(KST).strftime("%Y-%m-%d"))
+    ap.add_argument("--log", default="")
+    ap.add_argument("--out", default="수치.md")
+    ap.add_argument("--limit", type=int, default=0)
+    a = ap.parse_args(argv)
+    if a.mode == "build":
+        keep = None
+        from .snapshot import targets
+        want = "ST" if a.market == "KR" else "STOCK"
+        keep = {c for c, _, kind, _ in targets(a.market) if kind == want}
+        build(a.market, a.src, a.panel, keep)
+    elif a.mode == "update":
+        update(a.market, a.panel, limit=a.limit)
+    else:
+        analyze(a.market, a.panel, a.date, a.log, a.out, names_of(a.market))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

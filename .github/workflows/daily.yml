@@ -103,22 +103,25 @@ jobs:
           tools/weekly_data.sh "$M" "$D" wk
           python3 -m seed.weekly "$M" "$D" --data wk --out wout
           rclone copy wout seed:seed자료 -v 2>&1 | grep -E 'Copied|ERROR' || true
-      - name: 보고서 폴더에 요약 문서(구글 문서 — 가람 Studio 는 .md 를 못 읽음)
+      - name: 수치 분석(12_퀀트) — 패널 갱신·신호 검증·오늘 상위 20
         if: hashFiles('TRADE_DATE') != '' && steps.pick.outputs.limit == '0'
         continue-on-error: true
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+          MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
+          MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: |
-          # 2026-12-02. 이 자료를 쓰는 보고서 = 거래일 다음 날(국내 저녁 D → D+1 아침, 미국 뉴욕 D → 한국 D+1 아침, 금요일 자료 → 토요일 주간)
+          # 12-02 사용자 결정: AI 의견 대신 수치. 패널이 아직 없으면(quant.yml build 전) 건너뜀.
+          tools/rclone_setup.sh
+          pip install -q pandas pyarrow
           D=$(cat TRADE_DATE); M="${{ steps.pick.outputs.market }}"; K=$([ "$M" = KR ] && echo 국내 || echo 미국)
-          R=$(date -d "$D +1 day" +%F); DIR="seed:seed자료/10_분석/${R:0:4}/$R"
-          mkdir -p sdoc
-          cp "out/09_요약/$M/${D:0:4}/${D}_${K}_요약.md" "sdoc/요약_${K}.txt" 2>/dev/null || true
-          cp "wout/09_요약/$M/${D:0:4}/주간/${D}_${K}_주간요약.md" "sdoc/주간요약_${K}.txt" 2>/dev/null || true
-          [ -n "$(ls sdoc)" ] || { echo "요약 파일 없음"; exit 0; }
-          # 같은 이름 문서가 있으면 그 문서를 고쳐 쓴다(--drive-import-formats 로 같은 구글 문서 갱신)
-          rclone copy sdoc "$DIR" --drive-import-formats txt --drive-export-formats txt -v 2>&1 | grep -E 'Copied|Updated|ERROR' || true
-          rclone lsf "$DIR" | grep '요약' || true
+          Q="seed:seed자료/12_퀀트"; mkdir -p q
+          rclone copy "$Q" q --include "패널_$M.parquet" --include "추천기록_$M.csv" || true
+          [ -f "q/패널_$M.parquet" ] || { echo "패널 없음 — 건너뜀"; exit 0; }
+          python3 -m seed.quant update "$M" --panel "q/패널_$M.parquet"
+          python3 -m seed.quant analyze "$M" --panel "q/패널_$M.parquet" --date "$D" --log "q/추천기록_$M.csv" --out "q/최신_${K}_수치.md"
+          mkdir -p q/날짜 && cp "q/최신_${K}_수치.md" "q/날짜/${D}_${K}_수치.md"
+          rclone copy q "$Q" -v 2>&1 | grep -E 'Copied|ERROR' || true
       - name: 수집일지 쓰기·점검 (경고·실패면 이 단계가 실패 → 메일)
         if: always()
         env:

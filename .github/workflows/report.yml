@@ -6,11 +6,9 @@ name: report
 # 2026-12-02 2인 체제(벼리·가람). 두 AI 는 각자 예약으로 날짜 폴더의 자기 문서에만 쓴다. 이 작업은 메리츠를 쓰지 않는다.
 on:
   schedule:
-    - cron: "11 14 * * 0-5"   # 준비(전날 밤 23:11, 다음 날 보고서)
-    - cron: "40 22 * * 0-4"   # 평일 합본 07:40 (가람 보고서 08:00 전에)
-    - cron: "24 23 * * 0-4"   # 평일 발송(자동 숫자 검증 포함)
-    - cron: "6 23 * * 5"      # 토 합본 08:06 (가람 주간 보고서 08:30 전에)
-    - cron: "59 23 * * 5"     # 토 발송
+    # 12-02 사용자 결정: 수치만 보고(AI 메모·가람 보고서·합본 없음). 미국 수집·수치 분석 뒤 발송.
+    - cron: "24 23 * * 0-4"   # 평일 08:24 발송
+    - cron: "59 23 * * 5"     # 토 08:59 발송
   workflow_dispatch:
     inputs:
       mode:
@@ -141,7 +139,9 @@ jobs:
           PREVF=$(rclone lsf -R --files-only "seed:seed자료/10_분석" --include "발송완료.txt" 2>/dev/null | sort | tail -1)
           PREV=""; [ -n "$PREVF" ] && rclone copyto "seed:seed자료/10_분석/$PREVF" prev.txt && PREV=prev.txt
           TRIAL=""; [ "$N" -lt 3 ] && TRIAL="--trial"
-          rc=0; python3 -m seed.report send --dir work --date "$D" $TRIAL --summaries "${SUMS#,}" --prev "$PREV" || rc=$?
+          QS=""
+          for K in 국내 미국; do rclone copyto "seed:seed자료/12_퀀트/최신_${K}_수치.md" "sum/${K}_수치.md" 2>/dev/null && QS="$QS,sum/${K}_수치.md"; done
+          rc=0; python3 -m seed.report send --dir work --date "$D" $TRIAL --summaries "${SUMS#,}" --prev "$PREV" --quant "${QS#,}" || rc=$?
           # 메일 뒤에 멈춰도 발송완료·PDF 는 올린다(중복 발송 방지)
           mkdir -p out_pdf && cp work/*.pdf out_pdf/ 2>/dev/null || true
           [ -d work/sent ] && rclone copy work/sent "${{ steps.pick.outputs.dir }}"

@@ -316,6 +316,24 @@ def auto_line(d):
     return f"자동 숫자 검증: 틀림 {m.group(1)}건 (자세한 것은 PDF)\n\n" if m else ""
 
 
+def numbers_html(day, quant_mds, summary_mds):
+    """12-02 사용자 결정: 보고서는 수치만. 퀀트 결과(12_퀀트) + 요약의 '한눈에' 만. AI 의견·뉴스 없음."""
+    import markdown
+    parts = []
+    for t in quant_mds:
+        parts.append(t)
+    for t in summary_mds:
+        m = re.search(r"(## 한눈에[^\n]*\n.*?)(?=\n## |\Z)", t, re.S)
+        title = re.search(r"^# (.+)$", t, re.M)
+        if m:
+            parts.append(f"# {title.group(1) if title else '시장 요약'}\n\n" + m.group(1))
+    body_html = "".join(markdown.markdown(x, extensions=["tables"]) + "<hr>" for x in parts)
+    css = ("@page{size:A4;margin:12mm} body{font-family:'Noto Sans CJK KR',sans-serif;font-size:8.5pt}"
+           "h1{font-size:13pt;margin:4px 0} h2{font-size:10.5pt;margin:10px 0 4px} table{border-collapse:collapse;width:100%}"
+           "td,th{border:1px solid #999;padding:2px 4px;text-align:right} td:nth-child(2),th{text-align:center} hr{border:0;border-top:2px solid #333}")
+    return f"<html><head><meta charset='utf-8'><style>{css}</style></head><body><h1>seed 수치 보고 {html.escape(label(day))}</h1>{body_html}</body></html>"
+
+
 def send_mail(pdf, subject, text):
     user, pw = os.environ["GMAIL_ADDRESS"].strip(), os.environ["GMAIL_APP_PASSWORD"].replace(" ", "").strip()
     msg = EmailMessage()
@@ -339,6 +357,7 @@ def main(argv=None):
     ap.add_argument("--no-mail", action="store_true")
     ap.add_argument("--preview", action="store_true", help="PDF 맨 위에 '미리보기' 표시")
     ap.add_argument("--prev", default="", help="직전 발송완료.txt(빈 칸 연속 감시)")
+    ap.add_argument("--quant", default="", help="12_퀀트 수치 md 파일들(쉼표) — 주면 수치만 보고서")
     a = ap.parse_args(argv)
     d = a.dir
     os.makedirs(d, exist_ok=True)
@@ -347,6 +366,9 @@ def main(argv=None):
         print("일요일 — 보고서 없음")
         return 0
 
+    if a.mode in ("prep", "merge"):  # 12-02: 수치만 보고 — AI 문서·합본 없음
+        print(f"{a.mode}: 수치 보고 체제라 할 일 없음")
+        return 0
     if a.mode == "prep":
         for name, text in templates(a.date).items():
             p = os.path.join(d, "new", name + ".txt")
@@ -369,6 +391,9 @@ def main(argv=None):
         print("이미 보냄 — 중복 발송 안 함")
         return 0
     sm = [open(x, encoding="utf-8").read() for x in a.summaries.split(",") if x and os.path.exists(x)]
+    qm = [open(x, encoding="utf-8").read() for x in a.quant.split(",") if x and os.path.exists(x)]
+    if a.mode == "send":  # 12-02: 발송은 늘 수치만
+        return send_numbers(a, d, qm, sm)
     dates = {}
     for x in a.summaries.split(","):
         mm = re.search(r"(\d{4}-\d{2}-\d{2})_(국내|미국)_요약", x)
@@ -431,6 +456,28 @@ def main(argv=None):
     os.makedirs(os.path.join(d, "sent"), exist_ok=True)
     with open(os.path.join(d, "sent", "발송완료.txt"), "w", encoding="utf-8") as f:
         json.dump({"보낸시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "판본": edition, "상태": st}, f, ensure_ascii=False)
+    print("메일 보냄:", subj)
+    return 0
+
+
+def send_numbers(a, d, qm, sm):
+    k = kind_of(a.date) or "매일"
+    pdf = a.pdf or os.path.join(d, f"seed_수치보고_{a.date}.pdf")
+    to_pdf(numbers_html(a.date, qm, sm), pdf)
+    print("PDF:", pdf)
+    if a.no_mail:
+        return 0
+    if not qm:
+        print("수치 파일 없음 — 요약만 보냄")
+    subj = f"[seed] {label(a.date)} 수치 보고" + (" (샘플)" if a.mode == "sample" else "")
+    send_mail(pdf, subj, f"{label(a.date)} 수치 보고(PDF 첨부). 국내·미국 오늘 상위 20, 신호 성적, 실전 기록.\n")
+    os.makedirs(os.path.join(d, "sent"), exist_ok=True)
+    st = {"수치": f"{len(qm)}개 시장"}
+    with open(os.path.join(d, "sent", "발송완료.txt"), "w", encoding="utf-8") as f:
+        json.dump({"보낸시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M"), "판본": "수치", "상태": st}, f, ensure_ascii=False)
+    with open("SUMMARY.json", "w", encoding="utf-8") as f:
+        json.dump({"시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "작업": f"{k}보고서", "시장": "", "거래일": a.date,
+                   "결과": "정상" if qm else "경고", "걸린초": "", "호출": "", "내용": f"수치 보고 발송 · 시장 {len(qm)}"}, f, ensure_ascii=False)
     print("메일 보냄:", subj)
     return 0
 

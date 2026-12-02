@@ -1,0 +1,42 @@
+name: quant
+# 수치 분석 패널을 처음 만든다(02_일봉 → 12_퀀트/패널_{KR|US}.parquet) + 첫 분석. 손으로 돌림. 매일 갱신은 daily.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "KR / US / both"
+        default: both
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        m: [KR, US]
+    steps:
+      - uses: actions/checkout@v4
+        if: inputs.market == 'both' || inputs.market == matrix.m
+      - uses: actions/setup-python@v5
+        if: inputs.market == 'both' || inputs.market == matrix.m
+        with:
+          python-version: "3.12"
+      - name: 패널 만들기·첫 분석
+        if: inputs.market == 'both' || inputs.market == matrix.m
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: |
+          tools/rclone_setup.sh
+          pip install -q pandas pyarrow
+          M=${{ matrix.m }}; K=$([ "$M" = KR ] && echo 국내 || echo 미국)
+          mkdir -p src q
+          rclone copy "seed:seed자료/02_일봉/$M" src --transfers 16 --checkers 16 --stats-one-line --stats 60s 2>&1 | tail -3
+          ls src | wc -l; du -sh src
+          python3 -m seed.quant build "$M" --src src --panel "q/패널_$M.parquet"
+          rm -rf src
+          D=$(TZ=Asia/Seoul date +%F)
+          python3 -m seed.quant analyze "$M" --panel "q/패널_$M.parquet" --date "$D" --log "q/추천기록_$M.csv" --out "q/최신_${K}_수치.md"
+          ls -la q
+          rclone copy q "seed:seed자료/12_퀀트" -v 2>&1 | grep -E 'Copied|ERROR' || true
