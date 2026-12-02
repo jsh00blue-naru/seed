@@ -46,10 +46,17 @@ def rows_of(d):
     return [x] if isinstance(x, dict) else (x or [])
 
 
+def unfetchable(stream, e):
+    """12-02: 재무의 특수 코드(F7190000x 등)는 메리츠가 요청 형식부터 거절(IGW50004) — 다시 해도 같다.
+    끝낸 것으로 쳐서 '남은 것 0' 이 되어 과거분 예약이 스스로 꺼지게 한다. 일봉·수급 등 다른 곳의 같은 오류는 일시 오류일 수 있어 다시 한다."""
+    return stream == "kr_fin" and getattr(e, "code", "") == "IGW50004"
+
+
 class Ctx:
     def __init__(self, client, out, log, deadline):
         self.c, self.out, self.log, self.deadline = client, out, log, deadline
         self.errors = {}
+        self.skipped = 0  # 받을 수 없는 코드로 보고 건너뛴 종목 수(재무 IGW50004)
         self.lock = threading.Lock()
 
     def err(self, code):
@@ -315,6 +322,11 @@ def main(argv=None):
                 fname, t = fn(x, it)
             except (MeritzError, TransportError) as e:
                 x.note(f"{s} {it[0]}", e)
+                if unfetchable(s, e):
+                    progs[s].add(it[0])
+                    with x.lock:
+                        x.skipped += 1
+                    return
                 return  # 다음 실행에서 다시
             except Exception as e:  # 12-01: 예상 못 한 오류 한 종목 때문에 전체가 멈추지 않게
                 x.note(f"{s} {it[0]} {type(e).__name__}", e)
@@ -347,6 +359,12 @@ def main(argv=None):
     import json
     left = sum(lefts.values())
     bad = {k: v for k, v in x.errors.items() if k not in ("IGW50002", "EGW00200")}
+    if x.skipped:
+        log(f"받을 수 없는 코드 건너뜀(재무 IGW50004): {x.skipped}종목")
+        if "IGW50004" in bad:  # 건너뛴 만큼은 예상한 오류라 경고로 세지 않는다
+            bad["IGW50004"] -= x.skipped
+            if bad["IGW50004"] <= 0:
+                del bad["IGW50004"]
     with open("SUMMARY.json", "w", encoding="utf-8") as f:
         json.dump({"시각": datetime.now(KST).strftime("%Y-%m-%d %H:%M:%S"), "작업": "과거분", "시장": "", "거래일": "",
                    "결과": "완료" if left == 0 else "진행중", "걸린초": round(time.time() - t0), "호출": c.calls,
