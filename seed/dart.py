@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import urllib.request
@@ -27,18 +28,23 @@ COLS = ["접수일자", "접수번호", "회사명", "종목코드", "법인구�
 
 
 class Dart:
+    """호출 간격(gap)은 모든 스레드가 함께 지킨다 — 스레드를 늘려도 초당 호출은 1/gap 을 넘지 않는다."""
+
     def __init__(self, key, gap=0.2, max_calls=0):
         self.key, self.gap, self.max_calls = key, gap, max_calls
         self.calls, self._last = 0, 0.0
+        self._lock = threading.Lock()
 
     def get(self, params):
-        if self.max_calls and self.calls >= self.max_calls:
-            raise StopIteration("호출 한도")
-        wait = self._last + self.gap - time.time()
-        if wait > 0:
-            time.sleep(wait)
-        self._last = time.time()
-        self.calls += 1
+        with self._lock:
+            if self.max_calls and self.calls >= self.max_calls:
+                raise StopIteration("호출 한도")
+            self.calls += 1
+            now = time.time()
+            slot = max(now, self._last + self.gap)
+            self._last = slot
+        if slot > now:
+            time.sleep(slot - now)
         q = urllib.parse.urlencode(dict(params, crtfc_key=self.key))
         for attempt in range(4):
             try:
@@ -114,6 +120,8 @@ def main(argv=None):
     ap.add_argument("--out", default="out")
     ap.add_argument("--max-calls", type=int, default=6000)
     ap.add_argument("--dest", default="seed:seed자료")
+    ap.add_argument("--workers", type=int, default=1, help="한 번에 받는 달 수(과거분). 호출 간격은 전체가 함께 지킴")
+    ap.add_argument("--budget-min", type=float, default=0, help="이 시간(분)이 지나면 새 달은 시작하지 않음(0 = 제한 없음)")
     a = ap.parse_args(argv)
     key = os.environ.get("DART_API_KEY", "").strip()
     if not key:
@@ -146,21 +154,56 @@ def main(argv=None):
     todo = [x for x in months if x not in done and x != today.strftime("%Y%m")]  # 이번 달은 daily 몫
     log(f"공시 과거분: 끝낸 달 {len(done)}, 남은 달 {len(todo)}")
     total = 0
-    try:
-        for ym in todo:
+    lock = threading.Lock()
+    stop = threading.Event()
+    queue = list(todo)
+    deadline = t0 + a.budget_min * 60 if a.budget_min else 0
+
+    def save_progress():
+        os.makedirs(os.path.dirname(prog_local), exist_ok=True)
+        with open(prog_local, "w") as f:
+            f.write("\n".join(sorted(done)) + "\n")
+
+    def worker():
+        nonlocal total
+        while not stop.is_set():
+            with lock:
+                if not queue:
+                    return
+                if deadline and time.time() > deadline:
+                    log("  시간 예산에 닿아 새 달은 시작하지 않음 — 다음 실행에서 이어감")
+                    stop.set()
+                    return
+                ym = queue.pop(0)
             yy, mm = int(ym[:4]), int(ym[4:])
             last = calendar.monthrange(yy, mm)[1]
             a0, a1 = date(yy, mm, 1), date(yy, mm, last)
-            rows = d.period(a0.strftime("%Y%m%d"), a1.strftime("%Y%m%d"))
+            try:
+                rows = d.period(a0.strftime("%Y%m%d"), a1.strftime("%Y%m%d"))
+            except StopIteration:
+                log("  이번 실행 호출 한도에 닿아 멈춤 — 다음 실행에서 이어감")
+                stop.set()
+                return
+            except Exception as e:  # noqa: BLE001 — 한 달 실패가 전체를 죽이지 않게(그 달은 안 끝낸 것으로 두고 다음에 다시)
+                log(f"  {ym}: 실패 {type(e).__name__} {str(e)[:80]}")
+                if "DART 020" in str(e):  # 하루 한도 초과
+                    log("  DART 하루 한도 초과 — 멈춤")
+                    stop.set()
+                    return
+                continue
             save_days(rows, a.out, days_between(a0, a1))
-            done.add(ym)
-            total += len(rows)
+            with lock:
+                done.add(ym)
+                total += len(rows)
+                save_progress()
             log(f"  {ym}: {len(rows)}건 (호출 누계 {d.calls})")
-    except StopIteration:
-        log("  이번 실행 호출 한도에 닿아 멈춤 — 다음 실행에서 이어감")
-    os.makedirs(os.path.dirname(prog_local), exist_ok=True)
-    with open(prog_local, "w") as f:
-        f.write("\n".join(sorted(done)) + "\n")
+
+    threads = [threading.Thread(target=worker) for _ in range(max(1, a.workers))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    save_progress()
     left = len([x for x in months if x not in done]) - 1
     log(f"공시 과거분: 이번 {total}건, 호출 {d.calls}, 남은 달 {max(left, 0)}, {time.time() - t0:.0f}초")
     with open("DART_LEFT", "w") as f:

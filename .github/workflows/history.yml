@@ -1,6 +1,6 @@
 name: history
 # 과거분 받기(종목별 역사). 하루 세 번, 매일 수집과 겹치지 않는 시간에 최대 5시간씩 돌며 이어받는다.
-# 다 받으면(남은 종목 0) 이 예약을 스스로 끈다.
+# 다 받으면(남은 종목 0) 이 예약을 스스로 끈다. 12-02: 공시(DART) 과거분은 dart.yml 로 옮김.
 # 12-02: 예약이 늦게 시작해도 다음 매일 수집(국내 21:00·미국 06:20·애프터 18:10) 15분 전에는 끝낸다(tools/hist_window.py).
 #        남은 시간이 30분도 안 되면 아무것도 안 하고 건너뛴다(수집일지 '건너뜀').
 #   07:10 KST = 22:10 UTC / 13:00 KST = 04:00 UTC / 00:30 KST = 15:30 UTC
@@ -12,8 +12,8 @@ on:
   workflow_dispatch:
     inputs:
       streams:
-        description: "kr_bars,us_bars,kr_flow,kr_fin,idx,dart,sec 중 쉼표로"
-        default: "kr_bars,us_bars,kr_flow,kr_fin,idx,dart,sec"
+        description: "kr_bars,us_bars,kr_flow,kr_fin,idx,sec 중 쉼표로"
+        default: "kr_bars,us_bars,kr_flow,kr_fin,idx,sec"
       budget:
         description: "시간 예산(분)"
         default: "300"
@@ -52,15 +52,6 @@ jobs:
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
         run: tools/rclone_setup.sh
-      - name: 공시 과거분 (DART, 한 번에 6천 호출까지, 40분까지)
-        if: fromJSON(steps.win.outputs.avail) >= 120 && (inputs.streams == '' || contains(inputs.streams, 'dart'))
-        continue-on-error: true
-        env:
-          DART_API_KEY: ${{ secrets.DART_API_KEY }}
-        run: |
-          # 11-30: DART 가 4시간을 써서 받기가 6시간 제한에 걸려 두 번 잘림 → 40분에서 끊고 받은 만큼 올림
-          timeout 2400 python3 -m seed.dart backfill --out dart_out --max-calls 6000 || echo "DART 40분 — 여기까지"
-          [ -d dart_out ] && rclone move dart_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
       - name: 미국 공시 과거분 (SEC, 30분까지)
         if: fromJSON(steps.win.outputs.avail) >= 120 && (inputs.streams == '' || contains(inputs.streams, 'sec'))
         continue-on-error: true
@@ -87,7 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ] && [ "$(cat DART_LEFT 2>/dev/null || echo 0)" = "0" ] && [ "$(cat SEC_LEFT 2>/dev/null || echo 0)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi
+          if [ "$(cat HIST_LEFT 2>/dev/null)" = "0" ] && [ "$(cat SEC_LEFT 2>/dev/null || echo 0)" = "0" ]; then gh workflow disable history.yml -R "$GITHUB_REPOSITORY"; echo "과거분 완료 — 예약 끔"; fi
       - name: 수집일지 쓰기·점검
         if: always()
         run: |

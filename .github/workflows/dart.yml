@@ -1,0 +1,59 @@
+name: dart
+# 공시(DART) 과거분 받기 — 메리츠와 상관없어 history 와 따로 돈다(12-02).
+# 12-02: history 안에서는 순서대로 한 번에 약 5달(40분)뿐이라 18일쯤 걸림 → 전용 실행, 달 3개 동시, 호출 간격은 전체가 함께 지킴.
+# DART 하루 한도 약 2만 호출: 한 번 7천 × 하루 2번 + 매일 수집 약 50 → 안전.
+# 다 받으면(남은 달 0) 이 예약을 스스로 끈다. history.yml 의 DART 단계는 뺐다.
+#   02:20 KST = 17:20 UTC / 14:20 KST = 05:20 UTC
+on:
+  schedule:
+    - cron: "20 17 * * *"
+    - cron: "20 5 * * *"
+  workflow_dispatch:
+    inputs:
+      max_calls:
+        description: "한 번에 쓸 호출 수"
+        default: "7000"
+      budget:
+        description: "시간 예산(분) — 지나면 새 달은 시작 안 함"
+        default: "120"
+      workers:
+        description: "동시에 받는 달 수"
+        default: "3"
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency:
+  group: dart
+  cancel-in-progress: false
+
+jobs:
+  dart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 170
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: rclone 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: tools/rclone_setup.sh
+      - name: 공시 과거분 받기
+        env:
+          DART_API_KEY: ${{ secrets.DART_API_KEY }}
+        run: |
+          python3 -m seed.dart backfill --out dart_out \
+            --max-calls "${{ inputs.max_calls || '7000' }}" --budget-min "${{ inputs.budget || '120' }}" --workers "${{ inputs.workers || '3' }}"
+      - name: 드라이브에 올리기
+        if: always()
+        run: |
+          [ -d dart_out ] && rclone move dart_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
+      - name: 다 받았으면 예약 끄기
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(cat DART_LEFT 2>/dev/null || echo 1)" = "0" ]; then gh workflow disable dart.yml -R "$GITHUB_REPOSITORY"; echo "공시 과거분 완료 — 예약 끔"; fi
