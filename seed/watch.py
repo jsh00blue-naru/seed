@@ -15,7 +15,7 @@ from seed.ledger import (bench_code, bench_value, entry, num, price_of, read, st
 STOP, TARGET, DAYS, MAXN = -10.0, 20.0, 20, 15
 COLS = ["상태", "시장", "종목코드", "종목명", "고른AI", "이유", "편입보고서", "기준일", "편입가", "기준지수",
         "최근일", "최근가", "수익률%", "지수대비%", "최고%", "최저%", "경과일", "흐름", "최근판단", "편출일", "편출사유"]
-AIS = ("벼리", "나루", "가람")
+AIS = ("벼리", "나루", "가람")   # 나루는 12-02 전 옛 기록 읽기용
 
 
 def plain(t):
@@ -65,7 +65,7 @@ def picks_from_report(text, market, stocks):
             s = by_code.get(code) or by_name.get(r["종목"])
             if not s:
                 continue
-            j = "빼기" if "빼" in r["판단"] else ("유지" if "유지" in r["판단"] else "편입")
+            j = "빼기" if "빼" in r["판단"] else ("유지" if "유지" in r["판단"] else ("보류" if "보류" in r["판단"] else "편입"))
             who = "·".join(a for a in AIS if a in r["고른AI"]) or "?"
             out.append((s.get("종목코드"), s.get("종목명") or code, j, who, r["이유"][:40]))
         return out
@@ -122,7 +122,7 @@ def update(path, market, day, out, text, rday, dates, base_root):
                     cur.update({"상태": "편출", "편출일": day, "편출사유": "AI 빼기"})
                     log["편출"].append((cur["종목명"], "AI 빼기", cur["수익률%"]))
                 continue
-            if j == "빼기":
+            if j in ("빼기", "보류"):   # 보류 = 한 AI 만 편입(2026-12-02 일치 원칙) → 관찰 목록에 넣지 않음
                 continue
             s = by.get(code)
             p0 = pick(s)

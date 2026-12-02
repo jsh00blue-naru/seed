@@ -1,6 +1,8 @@
 name: history
 # 과거분 받기(종목별 역사). 하루 세 번, 매일 수집과 겹치지 않는 시간에 최대 5시간씩 돌며 이어받는다.
 # 다 받으면(남은 종목 0) 이 예약을 스스로 끈다.
+# 12-02: 예약이 늦게 시작해도 다음 매일 수집(국내 21:00·미국 06:20·애프터 18:10) 15분 전에는 끝낸다(tools/hist_window.py).
+#        남은 시간이 30분도 안 되면 아무것도 안 하고 건너뛴다(수집일지 '건너뜀').
 #   07:10 KST = 22:10 UTC / 13:00 KST = 04:00 UTC / 00:30 KST = 15:30 UTC
 on:
   schedule:
@@ -36,14 +38,22 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: 시간 확인 — 다음 매일 수집 전에 끝낼 수 있나
+        id: win
+        run: |
+          date +%s > JOB_START
+          A=$(python3 tools/hist_window.py); echo "avail=$A" >> "$GITHUB_OUTPUT"
+          echo "다음 매일 수집까지 쓸 수 있는 시간 ${A}분"
+          if [ "$A" -lt 30 ]; then
+            echo "30분 미만 — 이번 과거분은 건너뜀(매일 수집 보호)"
+            printf '{"시각":"%s","작업":"과거분","결과":"건너뜀","내용":"늦게 시작 — 다음 매일 수집까지 %s분뿐"}' "$(TZ=Asia/Seoul date '+%F %T')" "$A" > SUMMARY.json
+          fi
       - name: rclone 준비
         env:
           RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
-        run: |
-          tools/rclone_setup.sh
-          date +%s > JOB_START
+        run: tools/rclone_setup.sh
       - name: 공시 과거분 (DART, 한 번에 6천 호출까지, 40분까지)
-        if: inputs.streams == '' || contains(inputs.streams, 'dart')
+        if: fromJSON(steps.win.outputs.avail) >= 120 && (inputs.streams == '' || contains(inputs.streams, 'dart'))
         continue-on-error: true
         env:
           DART_API_KEY: ${{ secrets.DART_API_KEY }}
@@ -52,7 +62,7 @@ jobs:
           timeout 2400 python3 -m seed.dart backfill --out dart_out --max-calls 6000 || echo "DART 40분 — 여기까지"
           [ -d dart_out ] && rclone move dart_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
       - name: 미국 공시 과거분 (SEC, 30분까지)
-        if: inputs.streams == '' || contains(inputs.streams, 'sec')
+        if: fromJSON(steps.win.outputs.avail) >= 120 && (inputs.streams == '' || contains(inputs.streams, 'sec'))
         continue-on-error: true
         env:
           SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
@@ -60,13 +70,16 @@ jobs:
           python3 -m seed.sec backfill --out sec_out --budget-min 30
           [ -d sec_out ] && rclone move sec_out seed:seed자료 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
       - name: 받기
+        if: fromJSON(steps.win.outputs.avail) >= 30
         env:
           MERITZ_APP_KEY: ${{ secrets.MERITZ_APP_KEY }}
           MERITZ_APP_SECRET: ${{ secrets.MERITZ_APP_SECRET }}
         run: |
           # 남은 시간 안에서만(작업 제한 355분 − 앞 단계 − 여유 20분), 최대 240분
           EL=$(( ( $(date +%s) - $(cat JOB_START 2>/dev/null || date +%s) ) / 60 )); B=$(( 335 - EL )); W="${{ inputs.budget || '240' }}"
-          [ "$B" -gt "$W" ] && B=$W; [ "$B" -lt 10 ] && B=10; echo "받기 예산 ${B}분(앞 단계 ${EL}분)"
+          [ "$B" -gt "$W" ] && B=$W
+          WIN=$(( ${{ steps.win.outputs.avail }} - EL - 10 )); [ "$B" -gt "$WIN" ] && B=$WIN   # 다음 매일 수집 전에 끝나게(업로드 여유 10분)
+          [ "$B" -lt 10 ] && B=10; echo "받기 예산 ${B}분(앞 단계 ${EL}분)"
           python3 -m seed.history --streams "$(echo "${{ inputs.streams || 'kr_bars,us_bars,kr_flow,kr_fin,idx' }}" | sed 's/,*dart//; s/,*sec//; s/^,//')" \
             --budget-min "$B" --limit "${{ inputs.limit || '0' }}"
       - name: 다 받았으면 예약 끄기

@@ -166,9 +166,21 @@ def scoreboard(dk, du):
     return "".join(out) or "<p class='meta'>성적 자료가 아직 없습니다(편입 다음 거래일부터 쌓임).</p>"
 
 
+HEAD_WORDS = ("결론", "오늘 볼 것", "관찰 목록 판단", "의견 비교", "뉴스", "공시", "미검증", "로또", "근거", "일치 표")
+
+
+def _as_heading(ln):
+    """'**1. 한 줄 결론**'·'1. 한 줄 결론'처럼 # 없이 온 제목(Studio·구글 문서 내보내기)을 '## ' 제목으로.
+    짧고 알려진 제목 낱말이 있을 때만(본문 번호 목록을 제목으로 잘못 보지 않게)."""
+    m = re.fullmatch(r"\s*\*{0,2}\s*(\d+\.\s*)?([^*|:]{2,24}?)\s*\*{0,2}\s*", ln)
+    if m and (m.group(1) or ln.strip().startswith("**")) and any(w in m.group(2) for w in HEAD_WORDS):
+        return "## " + (m.group(1) or "") + m.group(2).strip()
+    return ln
+
+
 def sections(text):
     """가람 보고서를 '## n. 제목' 단위로 → {제목 낱말: 본문}"""
-    t = R.tidy(R.body(text))
+    t = "\n".join(_as_heading(ln) for ln in R.tidy(R.body(text)).splitlines())
     parts = re.split(r"^#+\s*(?:\d+\.\s*)?(.+?)\s*$", t, flags=re.M)
     out = {}
     for i in range(1, len(parts) - 1, 2):
@@ -200,7 +212,7 @@ def impact(md_text):
 def memo_boxes(d, k):
     """AI별 메모의 결론·근거를 나란히(가람 보고서 비교표보다 자세히)"""
     cols = []
-    for m, who in (("나루_분석", "나루"), ("가람_분석", "가람"), ("벼리_분석", "벼리")):
+    for m, who in (("벼리_분석", "벼리"), ("가람_분석", "가람")):
         t = R.read(d, m)
         if not (R.is_done(t) and R.has_content(t)) or "평일 벼리 메모 없음" in t:
             continue
@@ -224,17 +236,14 @@ def mark_split(md_text):
 
 def build(day, trial, edition, d, summaries, dk, du, preview=False):
     k = R.kind_of(day) or "매일"
-    rep, chk = R.read(d, "가람_보고서"), R.read(d, "나루_검증")
-    st = {n: R.status(R.read(d, n)) for n in R.MEMOS + ["합본", "가람_보고서", "나루_검증"]}
+    orig_rep = R.read(d, "가람_보고서")
+    st = {n: R.status(R.read(d, n)) for n in R.DOCS}
     dates = " · ".join(f"{m} {esc(v)}" for m, v in summaries.get("dates", {}).items()) or "요약 없음"
-    # 발송 직전 확인: 가람 보고서가 '완료'가 아니면 GitHub 자동 정리판(A안)
-    auto_used, orig_rep = None, rep
-    if not (R.is_done(rep) and R.has_content(rep)):
-        from seed import fallback
-        fb, who = fallback.build(d)
-        auto_used = who
-        rep = fb
-    secs = sections(rep) if R.has_content(rep) else {}
+    # 최종본: 가람 보고서가 쓸 만하면(report_ok) 그것 + GitHub 일치 표, 아니면 자동 정리판(A안). 2026-12-02 빈 보고서도 자동 정리판으로.
+    from seed import fallback
+    rep, who, ok = fallback.build(d)
+    auto_used = None if ok else who
+    secs = sections(rep)
     new_fmt = bool(pick(secs, "관찰 목록 판단", "의견 비교"))
     fix = R.corrections(d)
     h = [f"<html><head><meta charset='utf-8'><style>{CSS2}</style></head><body>"]
@@ -249,7 +258,7 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     h.append(f"<div class='ptitle'>seed {k} 보고서 — {esc(R.label(day))} "
              f"{'<span class=tag>시범</span>' if trial else ''}</div>")
     dd = summaries.get("dates", {})
-    h.append(f"<div class='meta'>판본 {edition} · 숫자·그림: GitHub 자동 · 정리: 가람 · 검증: 자동 대조 + 나루</div>")
+    h.append(f"<div class='meta'>판본 {edition} · 숫자·그림: GitHub 자동 · 작성: 벼리·가람 · 정리: 가람 · 일치 판정·검증: GitHub 자동</div>")
     h.append("<div class='meta'><b>자료 기준</b>: " + (" · ".join(f"{m} {esc(v)} 마감" for m, v in dd.items()) or "요약 없음")
              + f" (보고서 날짜 {esc(day)} 아침 전 마지막 거래일). 뉴스는 그 뒤 ~ 오늘 아침.</div>")
     h.append(cards(dk, du))
@@ -272,7 +281,8 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     if jd:
         jd = re.sub(r"(편입)", r"<b>○ \1</b>", jd)
         jd = re.sub(r"(빼기)", r"<b>✕ \1</b>", jd)
-        h.append("<div class='sec'>오늘 판단 (○ 편입 · 유지 · ✕ 빼기)</div>" + R.md(jd))
+        jd = re.sub(r"(보류)", r"<b>△ \1</b>", jd)
+        h.append("<div class='sec'>오늘 판단 — 벼리·가람 일치 (○ 편입 = 둘 다 · △ 보류 = 한쪽만 · 유지 · ✕ 빼기)</div>" + R.md(jd))
     h.append("<div class='two'><div>" + cand_table(dk, "자동 후보 — 국내") + "</div><div>"
              + cand_table(du, "자동 후보 — 미국", us=True) + "</div></div>"
              + "<p class='meta'>점수(■) = 해당하는 조건 수. 국내: 외=외국인 순매수 상위30 · 기=기관 상위30 · 5일=5일 누적 순매수 상위 · "
@@ -294,9 +304,6 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
             v = pick(secs, "로또")
             if v:
                 h.append("<div class='sec'>로또 (오락용)</div>" + R.md(v))
-    elif R.has_content(rep):
-        r = R.tidy(re.sub(r"^#\s.*\n", "", R.body(rep), count=1))
-        h.append(R.md(r))
     else:
         h.append("<p class='meta'>AI 의견 없음 — 1·2·4쪽의 자동 요약·검증만 참고하세요.</p>")
 
@@ -306,25 +313,19 @@ def build(day, trial, edition, d, summaries, dk, du, preview=False):
     auto = R.read(d, "자동검증")
     head = next((ln for ln in auto.splitlines() if ln.startswith("대조 ")), "")
     n_auto = sum("(자동 대조)" in x for x in fix)
-    n_naru = sum("(나루)" in x for x in fix)
     h.append("<div class='sec'>검증 — 가람 보고서의 숫자가 원자료와 맞나</div>")
     h.append(f"<p class='meta'>※ 위 '성적'은 관찰 종목의 수익률이고, 여기 '검증'은 보고서 글 속 숫자 대조입니다(서로 다른 것). "
-             f"1쪽 정정 상자 = 자동 {n_auto}건 + 나루 {n_naru}건(같은 내용은 하나로).</p>")
-    h.append(R.md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 아직 없음(07:52 에 만들어짐)"))
-    h.append(R.md("- 나루 검증: " + ("✔ 완료 — 정정 사항은 1쪽 상자" if R.has_content(chk) else "✕ 미완료 — 자동 대조만 거친 수치")))
+             f"1쪽 정정 상자 = 자동 대조 {n_auto}건.</p>")
+    h.append(R.md(f"- 자동 대조(GitHub): {head.replace('**', '')}" if head else "- 자동 대조: 아직 없음(가람 보고서가 완료되면 만들어짐)"))
     un = pick(secs, "미검증")
-    nun = pick(sections(chk), "미검증") if R.has_content(chk) else ""
-    if un or nun:
-        h.append("<div class='sec'>미검증 — 아직 확인 못 한 것</div>")
-        if un:
-            h.append("<div class='meta'>가람 보고서</div>" + R.md(un))
-        if nun:
-            h.append("<div class='meta'>나루 검증</div>" + R.md(nun))
+    if un:
+        h.append("<div class='sec'>미검증 — 아직 확인 못 한 것</div>" + R.md(un))
     def mk(n, v):
         if n == "합본" and not R.is_done(R.read(d, n)) and R.is_done(orig_rep):
             return "– 합본 — 없음(가람이 메모를 직접 읽어 정리 · 정상)"
         if n == "가람_보고서" and auto_used is not None:
-            return f"✕ 가람_보고서 — {esc(v)} → GitHub 자동 정리판으로 대신함"
+            why = "내용 없음" if R.is_done(orig_rep) else esc(v)
+            return f"✕ 가람_보고서 — {why} → GitHub 자동 정리판으로 대신함"
         return f"{'✔' if R.is_done(R.read(d, n)) else '✕'} {esc(n)} — {esc(v)}"
     h.append("<div class='sec'>작성 상태</div><table>" + "".join(f"<tr><td style='white-space:nowrap'>{mk(n, v)}</td></tr>" for n, v in st.items()) + "</table>")
     h.append("<p class='meta'>원문·전문: 드라이브 seed자료/10_분석/(날짜) · 관찰 목록·장부: 11_장부</p>")

@@ -31,35 +31,50 @@ def test_us_and_send():
     assert ("report.yml", {"mode": "merge", "date": "2026-12-01"}) in todo
     assert ("report.yml", {"mode": "send", "date": "2026-12-01"}) in todo
     rows = [row("2026-12-01 06:40:00", "매일", "US", "정상")]
-    assert g.decide(T("2026-12-01T08:43"), rows, ["합본", "발송완료.txt"], [], set()) == []
+    assert g.decide(T("2026-12-01T08:43"), rows, ["벼리_분석", "합본", "발송완료.txt"], [], set()) == []
 
 
 def test_active_and_sunday():
-    assert g.decide(T("2026-12-01T08:43"), [row("2026-12-01 06:40:00", "매일", "US", "정상")], ["a"], [], {"report.yml"}) == []
+    assert g.decide(T("2026-12-01T08:43"), [row("2026-12-01 06:40:00", "매일", "US", "정상")], ["벼리_분석"], [], {"report.yml"}) == []
     # 일요일 밤: 월요일 준비(국내 수집 조건 없음)
     assert g.decide(T("2026-12-06T23:43"), [], [], [], set()) == [("report.yml", {"mode": "prep", "date": "2026-12-07"})]
     # 토요일 밤: 일요일 보고서 없음
     assert g.decide(T("2026-12-05T23:43"), [], [], [], set()) == []
     # 토요일 아침 미국 수집(뉴욕 금요일)
-    assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-05T07:47"), [], ["a"], [], set())
+    assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-05T07:47"), [], ["벼리_분석"], [], set())
 
 
 def test_no_resend_after_logged_send():
     rows = [row("2026-12-01 06:40:00", "매일", "US", "정상"), row("2026-12-01 08:41:28", "보고서발송", "", "실패")]
-    assert g.decide(T("2026-12-01T09:27"), rows, ["합본"], [], set()) == []
+    assert g.decide(T("2026-12-01T09:27"), rows, ["벼리_분석", "합본"], [], set()) == []
 
 
 def test_us_window_opens_0630():
     """12-01: 미국 수집 구조는 06:30부터(전엔 06:45라 06:58 에야 시작 → 요약이 07:37 에 나옴)"""
-    assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-02T06:33"), [], ["a"], [], set())
-    assert ("daily.yml", {"market": "US", "limit": "0"}) not in g.decide(T("2026-12-02T06:25"), [], ["a"], [], set())
+    assert ("daily.yml", {"market": "US", "limit": "0"}) in g.decide(T("2026-12-02T06:33"), [], ["벼리_분석"], [], set())
+    assert ("daily.yml", {"market": "US", "limit": "0"}) not in g.decide(T("2026-12-02T06:25"), [], ["벼리_분석"], [], set())
     # 06:20 예약이 이미 돌고 있으면 겹쳐 걸지 않음
-    assert g.decide(T("2026-12-02T06:33"), [], ["a"], [], {"daily.yml"}) == []
+    assert g.decide(T("2026-12-02T06:33"), [], ["벼리_분석"], [], {"daily.yml"}) == []
 
 
 def test_intraday_kr_row_not_done():
     """12-01: 장중 10:12 에 남은 국내 '정상' 기록은 밤 수집을 끝난 것으로 보지 않는다"""
     rows = [row("2026-12-01 10:12:33", "매일", "KR", "정상")]
-    assert ("daily.yml", {"market": "KR", "limit": "0"}) in g.decide(T("2026-12-01T21:47"), rows, ["a"], [], set())
+    assert ("daily.yml", {"market": "KR", "limit": "0"}) in g.decide(T("2026-12-01T21:47"), rows, ["벼리_분석"], [], set())
     rows2 = rows + [row("2026-12-01 21:31:00", "매일", "KR", "정상")]
-    assert ("daily.yml", {"market": "KR", "limit": "0"}) not in g.decide(T("2026-12-01T21:47"), rows2, ["a"], [], set())
+    assert ("daily.yml", {"market": "KR", "limit": "0"}) not in g.decide(T("2026-12-01T21:47"), rows2, ["벼리_분석"], [], set())
+
+
+def test_summary_docs_are_not_prep():
+    """12-02: daily 가 요약 문서를 날짜 폴더에 먼저 넣어도 준비는 안 된 것으로 본다"""
+    rows = [row("2026-12-01 21:12:00", "매일", "KR", "정상")]
+    assert g.decide(T("2026-12-01T23:43"), rows, ["벼리_분석"], ["요약_국내"], set()) == [("report.yml", {"mode": "prep", "date": "2026-12-02"})]
+    us = [row("2026-12-02 06:40:00", "매일", "US", "정상")]
+    assert g.decide(T("2026-12-02T06:53"), us, ["요약_국내", "요약_미국"], [], set()) == [("report.yml", {"mode": "prep", "date": "2026-12-02"})]
+
+
+def test_merge_rescue_times():
+    us = [row("2026-12-02 06:40:00", "매일", "US", "정상"), row("2026-12-05 06:40:00", "매일", "US", "정상")]
+    assert ("report.yml", {"mode": "merge", "date": "2026-12-02"}) in g.decide(T("2026-12-02T07:50"), us, ["벼리_분석"], [], set())
+    assert g.decide(T("2026-12-02T07:44"), us, ["벼리_분석"], [], set()) == []
+    assert ("report.yml", {"mode": "merge", "date": "2026-12-05"}) in g.decide(T("2026-12-05T08:15"), us, ["벼리_분석"], [], set())

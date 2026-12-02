@@ -166,8 +166,10 @@ def scoreboard(rows, market=None):
     """AI별·기간별 성적 → 마크다운 줄들"""
     rs = [r for r in rows if market is None or r["시장"] == market]
     L = []
-    groups = [("전체", rs)] + [(a, [r for r in rs if a in r["고른AI"]]) for a in AIS] + \
-        [("셋 다 고름", [r for r in rs if all(a in r["고른AI"] for a in AIS)])]
+    # 2026-12-02 2인 체제: 핵심 성적은 '벼리·가람 일치'(둘 다 고른 종목). 나루는 옛 기록이 있을 때만 줄을 보임
+    ais = [a for a in AIS if a != "나루" or any("나루" in r["고른AI"] for r in rs)]
+    groups = [("전체", rs)] + [(a, [r for r in rs if a in r["고른AI"]]) for a in ais] + \
+        [("벼리·가람 일치", [r for r in rs if "벼리" in r["고른AI"] and "가람" in r["고른AI"]])]
     head = "| 누가 | 종목 수 | " + " | ".join(f"{h}일 평균% | {h}일 지수대비% | {h}일 이긴 비율" for h in H) + " |"
     L += [head, "|" + "---|" * (2 + 3 * len(H))]
     for name, g in groups:

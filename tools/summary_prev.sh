@@ -12,14 +12,11 @@ for who in 외국인 기관; do
     done
   done
 done
-# 가람 보고서가 '완료'인 가장 최근 폴더(밤에 미리 만든 빈 폴더는 건너뜀).
-# 가람 보고서가 없고 메모만 완료면 GitHub 자동 정리판(seed/fallback.py)으로 대신(A안, 2026-11-30)
+# 가장 최근 보고서 폴더의 최종본(밤에 미리 만든 빈 폴더는 건너뜀). seed/fallback.py 가 만든다:
+# 가람 보고서가 쓸 만하면 그것 + GitHub 일치 표, 아니면 메모로 자동 정리판(A안). 관찰 판단은 늘 일치 표(2026-12-02)
 for D in $( (rclone lsf "$S/10_분석/$((Y-1))" --dirs-only; rclone lsf "$S/10_분석/$Y" --dirs-only) 2>/dev/null | tr -d / | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | awk -v t="$T" '$0<=t' | sort -r | head -4); do
   rm -rf "$P/rep"
   rclone copy "$S/10_분석/${D:0:4}/$D" "$P/rep" --drive-export-formats txt --include "*_분석*" --include "가람_보고서*" 2>/dev/null || true
-  if [ -s "$P/rep/가람_보고서.txt" ] && head -3 "$P/rep/가람_보고서.txt" | grep -q '상태.*완료'; then
-    mv "$P/rep/가람_보고서.txt" "$P/가람_보고서.txt" && echo "$D" > "$P/보고서날짜.txt"; break
-  fi
   if python3 -m seed.fallback --dir "$P/rep" --out "$P/가람_보고서.txt"; then
     echo "$D" > "$P/보고서날짜.txt"; break
   fi

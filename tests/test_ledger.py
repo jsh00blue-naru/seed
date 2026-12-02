@@ -29,4 +29,4 @@ def test_ledger_flow(tmp_path):
     rows, added, filled = l.update(f"{t}/led.csv", "KR", "2026-12-01", f"{t}/d2", f"{t}/prev", ["2026-11-27", "2026-11-30"], "")
     assert added == 0 and filled == 0 and len(rows) == 2
     sb = "\n".join(l.scoreboard(rows, "KR"))
-    assert "| 나루 | 2 |" in sb and "| 셋 다 고름 | 1 |" in sb
+    assert "| 나루 | 2 |" in sb and "| 벼리·가람 일치 | 1 |" in sb

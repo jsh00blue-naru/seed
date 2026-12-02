@@ -52,6 +52,11 @@ def attempts(rows, job, market, day, after=0):
     return done, sum((r.get("결과") or "").startswith("실패") for r in rs)
 
 
+def prepped(files):
+    """준비가 됐나 — 2026-12-02 부터 daily 가 날짜 폴더에 요약_국내·요약_미국 문서를 먼저 넣으므로, 폴더가 비었는지가 아니라 준비 문서로 본다"""
+    return any(f.startswith(("가람_보고서", "벼리_분석", "가람_분석", "합본", "발송완료")) for f in files)
+
+
 def lines(path):
     if not path or not os.path.exists(path):
         return []
@@ -84,7 +89,7 @@ def decide(now, rows, today_files, tomorrow_files, active):
     # 3) 내일 보고서 준비: 23:30 이후, 내일이 보고서 날이고 내일 폴더가 비었으면.
     #    평일 밤이면 국내 수집이 끝난 뒤에만(안 그러면 새 요약이 없다고 휴장 처리됨)
     tm = d + timedelta(days=1)
-    if t >= 23 * 60 + 30 and kind_of(tm) and not tomorrow_files and not rep_busy:
+    if t >= 23 * 60 + 30 and kind_of(tm) and not prepped(tomorrow_files) and not rep_busy:
         kr_ok = wd > 4 or (attempts(rows, "매일", "KR", day, KR_CLOSE)[0] and "daily.yml" not in active and not kr_pending)
         if kr_ok:
             out.append(("report.yml", {"mode": "prep", "date": tm.isoformat()}))
@@ -92,12 +97,13 @@ def decide(now, rows, today_files, tomorrow_files, active):
     # 4) 오늘 보고서: 새벽까지 준비가 안 됐으면 준비, 합본·발송이 시각을 넘겨 안 됐으면 다시
     k = kind_of(d)
     if k and not rep_busy:
-        merge_at, send_at = (8 * 60 + 6, 8 * 60 + 59) if k == "주간" else (7 * 60 + 36, 8 * 60 + 24)
-        if not today_files and t < 7 * 60:
+        # 2026-12-02: 합본 평일 07:40(가람 보고서 08:00 전), 토 08:06(08:30 전). 깨우기 07:50·08:15 에 구조되게 +8분
+        merge_at, send_at = (8 * 60 + 6, 8 * 60 + 59) if k == "주간" else (7 * 60 + 40, 8 * 60 + 24)
+        if not prepped(today_files) and t < 7 * 60:
             out.append(("report.yml", {"mode": "prep", "date": day}))
-        elif today_files and t < 12 * 60:
+        elif prepped(today_files) and t < 12 * 60:
             names = " ".join(today_files)
-            if t >= merge_at + 10 and "합본" not in names and "발송완료" not in names:
+            if t >= merge_at + 8 and "합본" not in names and "발송완료" not in names:
                 out.append(("report.yml", {"mode": "merge", "date": day}))
             # 발송 기록: 폴더의 발송완료 또는 수집일지의 오늘 발송 줄(메일은 갔는데 뒤처리에서 멈춘 경우도 다시 보내지 않게)
             sent_log = any((r.get("시각") or "")[:10] == day and r.get("작업") in ("보고서발송", "매일보고서", "주간보고서")
