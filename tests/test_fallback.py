@@ -78,3 +78,18 @@ def test_fallback_nothing(tmp_path):
     assert who == [] and not ok
     html, st = p.build("2026-12-01", True, "1", str(tmp_path), {"md": [], "dates": {}}, None, None)
     assert "AI 메모가 하나도 없어" in html and "성적" in html
+
+
+def test_bullet_judge_rows_from_studio(tmp_path):
+    """12-02 시험: Gemini 는 판단을 표가 아니라 글머리표로, 제목은 **굵게**(# 없이)로 씀 → 그래도 읽어 일치 판정에 들어가야 함"""
+    d = str(tmp_path)
+    garam = ("상태: 완료 07:20\n\n상태: 작성 전\n\n**결론**\n\n수급 유입.\n\n**관찰 목록 판단**\n\n"
+             "  - 국내 레인보우로보틱스 (277810): 편입 (외 기 5일 대금)\n  - 국내 에이피알 (278470): 편입 (외 기 5일 대금)\n"
+             "  - 미국 마이크론 테크놀로지 (MU): 편입 (대금 상승)\n\n**근거·반대 의견**\n\n  - 국내 시장은 상승세(+1.21%)\n\n**뉴스**\n\n  - 웹 검색 못 함\n")
+    w(d, "가람_분석.txt", garam)
+    rows = W.judge_rows(garam)
+    assert [(r["시장"], r["코드"], r["판단"]) for r in rows] == [("국내", "277810", "편입"), ("국내", "278470", "편입"), ("미국", "MU", "편입")]
+    w(d, "벼리_분석.txt", "상태: 완료 07:12\n\n## 결론\nx 수급이 강하다.\n\n" + TAB
+      + "| 국내 | 레인보우로보틱스 | 277810 | 편입 | 수급 |\n| 미국 | 마이크론 | MU | 편입 | 메모리 |\n| 국내 | 에이피알 | 278470 | 유지 | 과열 |\n")
+    got = {r["코드"]: r["판단"] for r in f.agreement(f.memos(d))}
+    assert got == {"277810": "편입", "MU": "편입", "278470": "보류"}

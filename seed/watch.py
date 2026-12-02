@@ -25,12 +25,19 @@ def plain(t):
 def judge_rows(text):
     """보고서의 '관찰 목록 판단' 표 → [{시장, 종목, 코드, 판단, 고른AI, 이유}] (없으면 빈 목록)"""
     t = plain(text)
-    m = re.search(r"관찰 목록 판단(.*?)(?:\n\s*#+\s|\Z)", t, re.S)
+    # 구역 끝: 다음 '# 제목' 또는 '#' 없이 낱말만 있는 제목 줄(Studio 는 **굵게** 제목으로 줌 → plain 에서 낱말만 남음)
+    m = re.search(r"관찰 목록 판단(.*?)(?:\n\s*#+\s|\n\s*(?:\d+\.\s*)?(?:근거|뉴스|미검증|공시|의견 비교|오늘 볼 것|로또)[^\n|:]{0,14}\n|\Z)", t, re.S)
     if not m:
         return []
     out, head = [], None
     for ln in m.group(1).splitlines():
         ln = ln.strip()
+        # Gemini 가 표 대신 글머리표로 줄 때: "- 국내 에이피알 (278470): 편입 (이유)" (12-02 시험에서 실제로 이렇게 나옴)
+        mb = re.match(r"^[-•·]?\s*(국내|미국)\s+(.+?)\s*[(（]\s*([0-9A-Za-z]{1,7})\s*[)）]\s*[:：]\s*(편입|유지|빼기|보류)\s*(?:[(（](.*)[)）])?\s*$", ln)
+        if mb:
+            out.append({"시장": mb.group(1), "종목": mb.group(2).strip(), "코드": mb.group(3), "판단": mb.group(4),
+                        "고른AI": "", "이유": (mb.group(5) or "").strip()})
+            continue
         if "\t" in ln and not ln.startswith("|"):   # 구글 문서 진짜 표를 txt 로 내보내면 칸이 탭으로 옴
             ln = "| " + " | ".join(c.strip() for c in ln.split("\t")) + " |"
         if not ln.startswith("|"):
