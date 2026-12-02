@@ -6,6 +6,10 @@ on:
       market:
         description: "KR / US / both"
         default: both
+      build:
+        description: "패널을 02_일봉에서 새로 만들기(아니면 드라이브 패널로 분석만)"
+        type: boolean
+        default: true
 permissions:
   contents: read
 jobs:
@@ -32,10 +36,13 @@ jobs:
           pip install -q pandas pyarrow
           M=${{ matrix.m }}; K=$([ "$M" = KR ] && echo 국내 || echo 미국)
           mkdir -p src q
-          rclone copy "seed:seed자료/02_일봉/$M" src --transfers 16 --checkers 16 --stats-one-line --stats 60s 2>&1 | tail -3
-          ls src | wc -l; du -sh src
-          python3 -m seed.quant build "$M" --src src --panel "q/패널_$M.parquet"
-          rm -rf src
+          if [ "${{ inputs.build }}" = "true" ]; then
+            rclone copy "seed:seed자료/02_일봉/$M" src --transfers 16 --checkers 16 --stats-one-line --stats 60s 2>&1 | tail -3
+            python3 -m seed.quant build "$M" --src src --panel "q/패널_$M.parquet"
+            rm -rf src
+          else
+            rclone copy "seed:seed자료/12_퀀트" q --include "패널_$M.parquet" --include "추천기록_$M.csv"
+          fi
           D=$(TZ=Asia/Seoul date +%F)
           python3 -m seed.quant analyze "$M" --panel "q/패널_$M.parquet" --date "$D" --log "q/추천기록_$M.csv" --out "q/최신_${K}_수치.md"
           ls -la q

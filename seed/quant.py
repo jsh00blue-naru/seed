@@ -322,6 +322,9 @@ def track(log, C, market, today):
 def analyze(market, panel, date, log_path, out_md, names=None):
     df = load_panel(panel)
     df = df[df["date"] >= START[market]]
+    n = df.groupby("date")["code"].count().sort_index()
+    full = n[n >= 0.8 * n.tail(30).median()]          # 일부 종목만 있는 날(과거분이 늦게 받은 날 등)은 기준일로 안 씀
+    df = df[df["date"] <= full.index[-1]]
     C, V, f, U, fwd = factors(df, market)
     E, base, _ = backtest(f, U, fwd)
     wf = walk_forward(f, U, fwd, E)
@@ -395,7 +398,8 @@ def analyze(market, panel, date, log_path, out_md, names=None):
         L.append("아직 없음(오늘부터 쌓임).")
     L.append("")
 
-    if len(picks) and (log.empty or d not in set(log["date"])):
+    if len(picks):
+        log = log[log["date"] != d]   # 같은 날 다시 돌리면 그날 추천은 새것으로
         add = pd.DataFrame({"date": d, "code": picks.index, "rank": range(1, len(picks) + 1),
                             "close": [C[c].iloc[-1] for c in picks.index], "score": (picks.values * 100).round(1)})
         log = pd.concat([log, add], ignore_index=True)
