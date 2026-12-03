@@ -38,6 +38,7 @@ MAX_GAP_CHECK = 200     # 한 번에 열어 볼 빠진 번호 수
 MAX_LINKS = 10          # 글 하나에서 파일인지 확인할 링크 수
 MAX_FILE = 100 * 1024 * 1024
 PAUSE = 1.0             # 요청 사이 쉬는 시간(초)
+BUDGET = 25 * 60        # 한 번에 글을 처리할 최대 시간(초) — 넘으면 남은 글은 다음 실행이 이어 받음
 FAIL_MAIL_AT = 3        # 연속 실패가 이 횟수가 되면 한 번 실패로 알림(그 뒤 24번마다)
 HDR = re.compile(r"^=== (\d+) \| ", re.M)
 
@@ -225,13 +226,22 @@ def _disp_name(headers, url):
     return urllib.parse.unquote(os.path.basename(urllib.parse.urlparse(url).path))
 
 
+BAD_HOSTS = set()   # 이번 실행에서 열리지 않은 주소(호스트) — 같은 곳은 다시 시도하지 않음
+
+
 def save_pdf_if_pdf(url, pid, idx, dest_dir):
     """링크가 PDF 파일이면 받아 저장하고 파일 이름을 돌려준다. 아니면 None(앞 5글자만 읽고 닫음)."""
     if not is_public(url):
         return None
+    host = urllib.parse.urlparse(url).hostname
+    if host in BAD_HOSTS:
+        return None
     try:
-        r = open_url(url, timeout=40, tries=2)
+        r = open_url(url, timeout=15, tries=1)
+    except urllib.error.HTTPError:
+        return None
     except Exception:
+        BAD_HOSTS.add(host)
         return None
     try:
         head = r.read(5)
@@ -356,8 +366,12 @@ def collect_channel(cfg, state, out, dest, pages_override=None):
     for pid in sorted(gaps)[MAX_GAP_CHECK:]:
         new_pending[pid] = pending.get(pid, 0)
 
-    by_day = {}
+    by_day, done_max, t0 = {}, last_id, time.time()
+    print(f"[{ch}] 글 목록 읽음: 쪽 {pages}, 처리할 글 {len(want)}, 빠진 번호 확인 {len(gaps)}", flush=True)
     for pid in sorted(want):
+        if time.time() - t0 > BUDGET:
+            stat["시간초과남김"] = len([i for i in want if i > done_max])
+            break
         p = got[pid]
         if p["when"] is None:
             q, _ = get_post(ch, pid)
@@ -393,6 +407,9 @@ def collect_channel(cfg, state, out, dest, pages_override=None):
             notes.append("동영상: 받지 않음")
         by_day.setdefault(day, {})[pid] = render(ch, p, kst, files, notes)
         stat["글"] += 1
+        done_max = pid
+        if stat["글"] % 10 == 0:
+            print(f"[{ch}] 처리 {stat['글']}/{len(want)} 그림 {stat['그림']} PDF {stat['PDF']} ({int(time.time() - t0)}초)", flush=True)
 
     for day, blocks in by_day.items():
         rel = f"{label}/{day}/{day}_글.txt"
@@ -401,7 +418,7 @@ def collect_channel(cfg, state, out, dest, pages_override=None):
         with open(path, "w", encoding="utf-8") as f:
             f.write(merge_day(old, blocks))
 
-    state["last_id"] = max(last_id, top)
+    state["last_id"] = max(last_id, done_max if "시간초과남김" in stat else top)
     state["deleted"] = sorted(i for i in deleted if i > state["last_id"] - 5000)
     state["pending"] = {str(k): v for k, v in sorted(new_pending.items())}
     state["fail"] = 0
