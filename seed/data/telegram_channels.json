@@ -3,6 +3,10 @@
     {"name": "meritz_research", "label": "메리츠증권_리서치", "first_pages": 3},
     {"name": "shinhanresearch", "label": "신한투자증권_리서치", "first_pages": 3},
     {"name": "kiwoomresearch", "label": "키움증권_리서치", "first_pages": 3},
-    {"name": "HanaResearch", "label": "하나증권_리서치", "first_pages": 3}
+    {"name": "HanaResearch", "label": "하나증권_리서치", "first_pages": 3},
+    {"name": "yuantaresearch", "label": "유안타증권_리서치센터", "first_pages": 3},
+    {"name": "ssi_research", "label": "상상인증권_리서치", "first_pages": 3},
+    {"name": "shStrategy", "label": "신한_전략시황퀀트", "first_pages": 3},
+    {"name": "yuantais", "label": "유안타증권_투자전략팀", "first_pages": 3}
   ]
 }
