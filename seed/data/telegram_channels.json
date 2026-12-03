@@ -14,6 +14,13 @@
     {"name": "HANAStrategy", "label": "하나증권_주식전략", "first_pages": 3},
     {"name": "jw_tech", "label": "삼성증권_TECH", "first_pages": 3},
     {"name": "eqmirae", "label": "미래에셋증권_투자전략퀀트", "first_pages": 3},
-    {"name": "egzion", "label": "KB증권_자산배분전략", "first_pages": 3}
+    {"name": "egzion", "label": "KB증권_자산배분전략", "first_pages": 3},
+    {"name": "HANAchina", "label": "하나증권_중국신흥국전략", "first_pages": 3},
+    {"name": "hana_us_stock", "label": "하나증권_미국주식", "first_pages": 3},
+    {"name": "globaletfi", "label": "하나증권_글로벌ETF", "first_pages": 3},
+    {"name": "kwusa", "label": "키움증권_미국주식", "first_pages": 3},
+    {"name": "hedgecat0301", "label": "키움증권_전략시황", "first_pages": 3},
+    {"name": "lim_econ", "label": "한화투자증권_경제", "first_pages": 3},
+    {"name": "Meritz_strategy", "label": "메리츠증권_투자전략팀", "first_pages": 3}
   ]
 }
