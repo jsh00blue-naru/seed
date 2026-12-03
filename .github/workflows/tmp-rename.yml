@@ -1,0 +1,15 @@
+name: tmp-rename
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  r:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: tools/rclone_setup.sh
+      - name: 폴더 이름 바꾸기
+        run: rclone moveto "seed:증권사_텔레그램/egzion" "seed:증권사_텔레그램/KB증권_자산배분전략" && rclone lsf "seed:증권사_텔레그램" --dirs-only | wc -l
