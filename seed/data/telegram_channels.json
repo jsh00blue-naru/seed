@@ -11,6 +11,9 @@
     {"name": "hmsecresearch", "label": "현대차증권_리서치센터", "first_pages": 3},
     {"name": "daishinstrategy", "label": "대신증권_전략돌직구", "first_pages": 3},
     {"name": "hanwhastrategy", "label": "한화투자증권_투자전략팀", "first_pages": 3},
-    {"name": "HANAStrategy", "label": "하나증권_주식전략", "first_pages": 3}
+    {"name": "HANAStrategy", "label": "하나증권_주식전략", "first_pages": 3},
+    {"name": "jw_tech", "label": "삼성증권_TECH", "first_pages": 3},
+    {"name": "eqmirae", "label": "미래에셋증권_투자전략퀀트", "first_pages": 3},
+    {"name": "egzion", "label": "egzion", "first_pages": 3}
   ]
 }
