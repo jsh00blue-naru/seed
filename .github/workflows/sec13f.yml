@@ -1,0 +1,44 @@
+name: sec13f
+# 미국 SEC 13F(기관투자자 분기 보유 종목 공시)를 원본 XML 그대로 드라이브 미국기관_13F 폴더에 모은다.
+# 대상은 seed/data/sec13f_config.json — 규모 상위 top_n 곳 + pinned(유명 운용사·연기금 이름 일부).
+# 6시간마다(정각 회피). 마감(분기 종료 후 45일) 전후에 몰려 나오므로 이어받기로 충분하다.
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      refresh_top:
+        description: "상위 목록을 지금 다시 뽑기(true)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sec13f
+  cancel-in-progress: false
+
+jobs:
+  sec13f:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: 준비
+        env:
+          RCLONE_CONF: ${{ secrets.RCLONE_CONF }}
+        run: tools/rclone_setup.sh
+      - name: 13F 받기
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: |
+          ARGS=""
+          [ -n "${{ inputs.refresh_top }}" ] && ARGS="--refresh-top"
+          python3 -m seed.sec13f collect --out sec_out $ARGS
+      - name: 드라이브에 올리기
+        if: always()
+        run: |
+          [ -d sec_out ] && rclone move sec_out seed:미국기관_13F --transfers 8 --stats-one-line 2>&1 | tail -1 || true
