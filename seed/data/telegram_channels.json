@@ -7,6 +7,11 @@
     {"name": "yuantaresearch", "label": "유안타증권_리서치센터", "first_pages": 3},
     {"name": "ssi_research", "label": "상상인증권_리서치", "first_pages": 3},
     {"name": "shStrategy", "label": "신한_전략시황퀀트", "first_pages": 3},
-    {"name": "yuantais", "label": "유안타증권_투자전략팀", "first_pages": 3}
+    {"name": "yuantais", "label": "유안타증권_투자전략팀", "first_pages": 3},
+    {"name": "hmsecresearch", "label": "현대차증권_리서치센터", "first_pages": 3},
+    {"name": "DSInvResearch", "label": "DS투자증권_리서치", "first_pages": 3},
+    {"name": "daishinstrategy", "label": "대신증권_전략돌직구", "first_pages": 3},
+    {"name": "hanwhastrategy", "label": "한화투자증권_투자전략팀", "first_pages": 3},
+    {"name": "HANAStrategy", "label": "하나증권_주식전략", "first_pages": 3}
   ]
 }
