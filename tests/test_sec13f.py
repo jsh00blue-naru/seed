@@ -35,7 +35,7 @@ def test_load_and_pick():
     f = m.load_filers(make_zip())
     assert {x["cik"] for x in f} == {"1067983", "5", "9"}      # 수정본(A3)은 순위에서 제외
     lst, missing = m.pick_targets(f, 1, ["berkshire hathaway inc", "없는 기관"])
-    assert [x["cik"] for x in lst] == ["9", "1067983"] and missing == 1
+    assert [x["cik"] for x in lst] == ["9", "1067983"] and missing == ["없는 기관"]
 
 
 def test_info_rows_and_csv():

@@ -99,7 +99,7 @@ def load_filers(raw_zip):
 def pick_targets(filers, top_n, pinned):
     ranked = sorted(filers, key=lambda f: -f["value"])
     chosen = {f["cik"]: {"cik": f["cik"], "name": f["name"]} for f in ranked[:top_n]}
-    missing = 0
+    missing = []
     for p in pinned:
         key = norm(p)
         hits = [f for f in ranked if key and key in norm(f["name"])]
@@ -107,7 +107,7 @@ def pick_targets(filers, top_n, pinned):
             h = hits[0]
             chosen.setdefault(h["cik"], {"cik": h["cik"], "name": h["name"]})
         else:
-            missing += 1
+            missing.append(p)
     return list(chosen.values()), missing
 
 
@@ -258,7 +258,7 @@ def main(argv=None):
             filers = load_filers(z)
             lst, missing = pick_targets(filers, cfg.get("top_n", 100), cfg.get("pinned", []))
             state["top"] = {"date": date.today().isoformat(), "list": lst}
-            print(f"상위 선정: 자료집 기관 {len(filers)}곳 중 {len(lst)}곳(지정 이름 못 찾음 {missing})", flush=True)
+            print(f"상위 선정: 자료집 기관 {len(filers)}곳 중 {len(lst)}곳(지정 이름 못 찾음 {len(missing)}: {', '.join(missing)})", flush=True)
     stat = collect(cfg, state, a.out, time.time() + a.budget_min * 60)
     os.makedirs(os.path.join(a.out, "_진행"), exist_ok=True)
     with open(os.path.join(a.out, PROG), "w", encoding="utf-8") as f:
