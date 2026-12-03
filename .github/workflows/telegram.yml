@@ -1,5 +1,5 @@
 name: telegram
-# 공식 증권사 텔레그램 채널(공개)의 글·그림·PDF 를 원문 그대로 드라이브 증권사_텔레그램 폴더(seed 자료와 따로)에 모은다(로그인·계정 없음).
+# 공식 증권사 텔레그램 채널(공개)의 글·그림·PDF 를 원문 그대로 드라이브 리서치자료/증권사_텔레그램 폴더(seed 자료와 따로)에 모은다(로그인·계정 없음).
 # 매시 17분: 정각은 예약이 몰려 지연·누락이 잦다는 공식 안내가 있어 피함. 지연·누락은 다음 실행이 글 번호로 메운다.
 # 채널 목록: seed/data/telegram_channels.json (한 줄 추가하면 처음 한 번 최근 글을 거슬러 받고 이후 매시 이어 받음).
 on:
@@ -45,4 +45,4 @@ jobs:
       - name: 드라이브에 올리기
         if: always()
         run: |
-          [ -d tg_out ] && rclone move tg_out seed:증권사_텔레그램 --transfers 8 --stats-one-line 2>&1 | tail -1 || true
+          [ -d tg_out ] && rclone move tg_out seed:리서치자료/증권사_텔레그램 --transfers 8 --stats-one-line 2>&1 | tail -1 || true

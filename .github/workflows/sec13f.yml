@@ -1,5 +1,5 @@
 name: sec13f
-# 미국 SEC 13F(기관투자자 분기 보유 종목 공시)를 원본 XML 그대로 드라이브 미국기관_13F 폴더에 모은다.
+# 미국 SEC 13F(기관투자자 분기 보유 종목 공시)를 원본 XML 그대로 드라이브 리서치자료/미국기관_13F 폴더에 모은다.
 # 대상은 seed/data/sec13f_config.json — 규모 상위 top_n 곳 + pinned(유명 운용사·연기금 이름 일부).
 # 6시간마다(정각 회피). 마감(분기 종료 후 45일) 전후에 몰려 나오므로 이어받기로 충분하다.
 on:
@@ -41,4 +41,4 @@ jobs:
       - name: 드라이브에 올리기
         if: always()
         run: |
-          [ -d sec_out ] && rclone move sec_out seed:미국기관_13F --transfers 8 --stats-one-line 2>&1 | tail -1 || true
+          [ -d sec_out ] && rclone move sec_out seed:리서치자료/미국기관_13F --transfers 8 --stats-one-line 2>&1 | tail -1 || true

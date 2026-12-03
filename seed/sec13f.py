@@ -3,14 +3,14 @@
 대상: ① SEC 13F 자료집(분기별 zip)으로 보유 평가액 합계 상위 top_n 곳을 자동 선정,
       ② 설정 파일 pinned(기관 이름 일부)로 규모와 상관없이 따로 넣는 곳(유명 운용사·연기금).
 받는 것: 기관별 최근 quarters 분기의 13F-HR(원본)·13F-HR/A(수정본). 수정본은 원본을 덮어쓰지 않고 따로 둔다.
-드라이브 미국기관_13F/{기관}/{보고기준일}/
+드라이브 리서치자료/미국기관_13F/{기관}/{보고기준일}/
   {제출일}_{원본|수정}_{접수번호}_표지.xml   SEC 가 받은 표지 원본
   {제출일}_{원본|수정}_{접수번호}_정보표.xml  보유 종목 표 원본
   {제출일}_{원본|수정}_{접수번호}_종목.csv    정보표를 한글 열 이름으로 옮긴 것(값은 그대로)
-진행 기록: 미국기관_13F/_진행/sec13f_v1.json — 받은 접수번호, 상위 목록(분기마다 새로 뽑음).
+진행 기록: 리서치자료/미국기관_13F/_진행/sec13f_v1.json — 받은 접수번호, 상위 목록(분기마다 새로 뽑음).
 SEC 규칙: 초당 10건 이하, User-Agent 에 연락처(비밀값 SEC_USER_AGENT). 로그에는 건수만 찍는다.
 
-실행: python3 -m seed.sec13f collect [--out sec_out] [--dest seed:미국기관_13F] [--budget-min 60]
+실행: python3 -m seed.sec13f collect [--out sec_out] [--dest seed:리서치자료/미국기관_13F] [--budget-min 60]
 """
 import argparse
 import csv
@@ -234,7 +234,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["collect"])
     ap.add_argument("--out", default="sec_out")
-    ap.add_argument("--dest", default="seed:미국기관_13F")
+    ap.add_argument("--dest", default="seed:리서치자료/미국기관_13F")
     ap.add_argument("--budget-min", type=float, default=60)
     ap.add_argument("--refresh-top", action="store_true", help="상위 목록을 지금 다시 뽑음")
     a = ap.parse_args(argv)
