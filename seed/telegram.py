@@ -1,16 +1,16 @@
 """공식 증권사 텔레그램 채널 수집 — 공개 채널의 웹 미리보기(t.me/s/채널)를 원문 그대로 보관한다(로그인·계정 없음).
 
-드라이브 seed자료/13_텔레그램/{채널}/{날짜}/ (날짜 = 글이 올라온 한국시간 날짜)
+드라이브 증권사_텔레그램/{채널}/{날짜}/ (seed 자료 폴더와 따로, 내 드라이브 맨 위. 날짜 = 글이 올라온 한국시간 날짜)
   {날짜}_글.txt         그날 올라온 글 원문 — 글 번호·올라온 시각(한국시간)·본문·링크·전달 출처, 번호 순
   {글번호}_{n}.jpg      글에 붙은 그림(웹 미리보기가 주는 크기)
   {글번호}_{이름}.pdf   글의 링크가 PDF 파일이면 그 파일(파일 앞 내용 '%PDF-' 로 판단)
-진행 기록: 00_안내/진행/telegram_v1.json — 채널별 마지막 글 번호, 삭제 확인한 번호, 못 받은 번호.
+진행 기록: 증권사_텔레그램/_진행/telegram_v1.json — 채널별 마지막 글 번호, 삭제 확인한 번호, 못 받은 번호.
 
 처음 한 번은 최신 글에서 20개씩 first_pages 쪽을 거슬러 받고, 그다음부터는 마지막으로 받은 번호까지 거슬러 이어 받는다.
 번호가 빠진 곳은 그 글을 하나씩 열어 본다 — 글이 없으면 '삭제됨', 있으면 받고, 못 열면 '못 받음'(다음 실행에 다시).
 글 번호로 중복을 거른다(받은 글은 고쳐 쓰지 않음). 로그에는 건수만 찍는다(본문·파일 이름 없음).
 
-실행: python3 -m seed.telegram collect [--out tg_out] [--channel 이름] [--pages N] [--dest seed:seed자료]
+실행: python3 -m seed.telegram collect [--out tg_out] [--channel 이름] [--pages N] [--dest seed:증권사_텔레그램]
 """
 import argparse
 import ipaddress
@@ -32,8 +32,7 @@ KST = timezone(timedelta(hours=9))
 BASE = "https://t.me"
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 CONF = os.path.join(os.path.dirname(__file__), "data", "telegram_channels.json")
-ROOT = "13_텔레그램"
-PROG = "00_안내/진행/telegram_v1.json"
+PROG = "_진행/telegram_v1.json"
 MAX_PAGES = 10          # 평소 한 번에 거슬러 갈 최대 쪽(20개씩)
 MAX_GAP_CHECK = 200     # 한 번에 열어 볼 빠진 번호 수
 MAX_LINKS = 10          # 글 하나에서 파일인지 확인할 링크 수
@@ -368,7 +367,7 @@ def collect_channel(cfg, state, out, dest, pages_override=None):
         if kst is None:
             stat["시각없음"] += 1
         day = (kst or datetime.now(KST)).strftime("%Y-%m-%d")
-        ddir = os.path.join(out, ROOT, label, day)
+        ddir = os.path.join(out, label, day)
         os.makedirs(ddir, exist_ok=True)
         files, notes = [], []
         for n, u in enumerate(p["photos"], 1):
@@ -396,7 +395,7 @@ def collect_channel(cfg, state, out, dest, pages_override=None):
         stat["글"] += 1
 
     for day, blocks in by_day.items():
-        rel = f"{ROOT}/{label}/{day}/{day}_글.txt"
+        rel = f"{label}/{day}/{day}_글.txt"
         old = rclone_cat(f"{dest}/{rel}")
         path = os.path.join(out, rel)
         with open(path, "w", encoding="utf-8") as f:
@@ -420,7 +419,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("cmd", choices=["collect"])
     ap.add_argument("--out", default="tg_out")
-    ap.add_argument("--dest", default="seed:seed자료")
+    ap.add_argument("--dest", default="seed:증권사_텔레그램")
     ap.add_argument("--channel", default="")
     ap.add_argument("--pages", type=int, default=0)
     a = ap.parse_args(argv)

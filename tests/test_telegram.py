@@ -126,7 +126,7 @@ def test_first_run_goes_back_first_pages_and_handles_gaps(tmp_path, monkeypatch)
     stat, calls = run_channel(monkeypatch, tmp_path, pages, singles, state, first_pages=2)
     assert calls == [None, 21]                                     # 2쪽까지만
     assert state["last_id"] == 40 and state["deleted"] == [30] and stat["삭제"] == 1 and stat["글"] == 39
-    txt = (tmp_path / "13_텔레그램" / "라벨" / "2026-10-25" / "2026-10-25_글.txt").read_text(encoding="utf-8")
+    txt = (tmp_path / "라벨" / "2026-10-25" / "2026-10-25_글.txt").read_text(encoding="utf-8")
     assert "=== 1 |" in txt and "=== 40 |" in txt and "=== 30 |" not in txt
 
 
