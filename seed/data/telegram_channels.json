@@ -1,5 +1,8 @@
 {
   "channels": [
-    {"name": "meritz_research", "label": "메리츠증권_리서치", "first_pages": 3}
+    {"name": "meritz_research", "label": "메리츠증권_리서치", "first_pages": 3},
+    {"name": "shinhanresearch", "label": "신한투자증권_리서치", "first_pages": 3},
+    {"name": "kiwoomresearch", "label": "키움증권_리서치", "first_pages": 3},
+    {"name": "HanaResearch", "label": "하나증권_리서치", "first_pages": 3}
   ]
 }

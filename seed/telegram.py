@@ -314,7 +314,7 @@ def rclone_cat(remote):
 
 def collect_channel(cfg, state, out, dest, pages_override=None):
     ch, label = cfg["name"], cfg["label"]
-    first = "last_id" not in state
+    first = "last_id" not in state or bool(pages_override)   # 쪽 수를 직접 주면 처음처럼 그만큼 거슬러 받음(이미 받은 글은 덮어써 중복 없음)
     last_id = state.get("last_id", 0)
     deleted = set(state.get("deleted", []))
     pending = {int(k): v for k, v in state.get("pending", {}).items()}
